@@ -342,7 +342,8 @@ int main(int argc, char** argv) {
     float seconds = 10;
     std::vector<std::string> only, extra, imports, undo;
     std::string import_as;
-    bool all_views = false, show_splash = false;
+    bool all_views = false, show_splash = false, check_idle = false;
+    int skipped = 0, missed = 0;
     float after = 3;
     int ww = 1180, wh = 800;
     std::vector<std::pair<float, std::string>> typed; // --key SECONDS:NAME, click@X,Y, tap2@X,Y, pad@BUTTON or drop@PATH, for tests
@@ -366,6 +367,7 @@ int main(int argc, char** argv) {
         else if (o == "--undo-artwork") undo.push_back(next());
         else if (o == "--views") all_views = true;
         else if (o == "--splash") show_splash = true;
+        else if (o == "--check-idle") check_idle = true;
         else if (o == "--check") check_dir = next();
         else if (o == "--render") render_id = next();
         else if (o == "--script") script = next();
@@ -442,19 +444,30 @@ int main(int argc, char** argv) {
         const uint64_t begun = last;
         // SDL tells only watchers about going to and coming from the background; these events are never in the queue.
         // Android may also end the app any time after the first, so the game is saved right then.
+        static App* app = &a;
         struct Watch { static bool SDLCALL saved(void* p, SDL_Event* e) {
             auto& play = *static_cast<std::unique_ptr<PlayScreen>*>(p);
             if ((e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_DID_ENTER_FOREGROUND) && play) play->event(*e);
+            if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) app->redraw(60); // the system may still be replacing the window
             return true;
         } };
         SDL_AddEventWatch(Watch::saved, &play);
-        bool run = true, visible = true, lifted = false;
+        bool run = true, visible = true, lifted = false, idle = false;
+        int drawn = 0, shown = 0; // --timing: pictures in the last 10 s
+        float counted = 0;
+        SDL_Surface* before = nullptr; // --check-idle: the picture on the screen
         std::vector<std::pair<float, SDL_Event>> held;
         std::vector<std::pair<float, Touch>> lifts;
         std::vector<std::pair<float, int>> pad_ups;
         SDL_Joystick* vpad = nullptr;
         std::vector<std::string> drops; // several files dropped together arrive one by one
         auto handle = [&](const SDL_Event& e) {
+            switch (e.type) { // sticks never lie quite still: only when they count as pressed
+            case SDL_EVENT_JOYSTICK_AXIS_MOTION: case SDL_EVENT_GAMEPAD_AXIS_MOTION: case SDL_EVENT_JOYSTICK_UPDATE_COMPLETE: case SDL_EVENT_GAMEPAD_UPDATE_COMPLETE:
+            case SDL_EVENT_GAMEPAD_SENSOR_UPDATE: case SDL_EVENT_SENSOR_UPDATE: case SDL_EVENT_JOYSTICK_BATTERY_UPDATED: break;
+            case SDL_EVENT_WINDOW_SHOWN: case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_EXPOSED: case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_RENDER_TARGETS_RESET: case SDL_EVENT_RENDER_DEVICE_RESET: a.redraw(60); break;
+            default: a.redraw();
+            }
             switch (e.type) {
             case SDL_EVENT_QUIT: run = false; return;
             case SDL_EVENT_SYSTEM_THEME_CHANGED: a.apply_mode(); return;
@@ -478,6 +491,7 @@ int main(int argc, char** argv) {
                 if (now == stick[x]) return;
                 stick[x] = now;
                 if (!now) return;
+                a.redraw();
                 SDL_Event b{};
                 b.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
                 b.gbutton.which = e.gaxis.which; b.gbutton.down = true;
@@ -514,10 +528,10 @@ int main(int argc, char** argv) {
         };
         while (run) {
             a.clicked = false;
-            if (lifted) { a.mx = a.my = -1; lifted = false; }
+            if (lifted) { a.mx = a.my = -1; lifted = false; a.redraw(); }
             SDL_Event e;
-            // The library only needs redrawing when something happens; stay idle otherwise.
-            if (!play && !splash && !hidden && SDL_WaitEventTimeout(&e, 33)) handle(e);
+            // Nothing new in the last round: wait for something to happen. A game is looked at often, so that its LCD never lags.
+            if (idle && !hidden && SDL_WaitEventTimeout(&e, play ? 8 : 33)) handle(e);
             while (run && SDL_PollEvent(&e)) handle(e);
             if (!drops.empty()) { a.dropped(drops); drops.clear(); }
             const float t = (SDL_GetTicksNS() - begun) / 1e9f;
@@ -605,32 +619,54 @@ int main(int argc, char** argv) {
             const uint64_t t_jobs = SDL_GetTicksNS();
             if (a.stall && play && int(t / 2) != int((t - dt) / 2)) SDL_Delay(uint32_t(a.stall));
             SDL_GetRenderOutputSize(a.r, &iw, &ih);
+            const float scale = std::max(.5f, SDL_GetWindowDisplayScale(a.window));
+            if (a.w != float(iw) || a.h != float(ih) || a.s != scale) a.redraw();
             a.w = float(iw); a.h = float(ih);
-            a.s = std::max(.5f, SDL_GetWindowDisplayScale(a.window));
+            a.s = scale;
+            a.poll_second();
+            const bool news = play ? play->tick(dt) : lib.tick(dt), last_picture = !snap.empty() && t > after;
+            idle = !news && !splash && !last_picture && !a.stall && a.redraws <= 0;
+            if (a.redraws > 0) a.redraws--;
+            if (a.timing && t >= counted + 10) { SDL_Log("drew %d pictures in %.0f s", drawn - shown, t - counted); shown = drawn; counted = t; }
+            if (idle && !check_idle) { if (hidden) SDL_Delay(16); continue; }
+            drawn += !idle;
             SDL_SetRenderDrawColor(a.r, theme.back.r, theme.back.g, theme.back.b, 255);
             SDL_RenderClear(a.r);
-            a.poll_second();
-            if (play) play->frame(dt); else { a.with_panel([&] { lib.frame(dt); }); lib.second_frame(); } // already loads pictures behind the start screen
+            if (play) play->frame(); else { a.with_panel([&] { lib.frame(dt); }); lib.second_frame(); } // already loads pictures behind the start screen
             if (splash && !splash->frame(a, dt)) splash.reset();
-            if (play && play->closed) { play.reset(); a.worker->hold(false); a.save_settings(); a.second_dirty = true; }
+            if (play && play->closed) { play.reset(); a.worker->hold(false); a.save_settings(); a.second_dirty = true; a.redraw(); }
             if (!lib.opened.empty() && !a.asks.empty() && !play) { a.answer(lib.opened); lib.opened.clear(); }
             if (!lib.opened.empty()) {
                 a.notice.clear();
                 if (auto* g = a.entry(lib.opened)) { a.last_game = lib.opened; a.worker->hold(true); /* library pictures can wait */ play = std::make_unique<PlayScreen>(a, *g); SDL_SetWindowTitle(a.window, g->info->title); }
                 lib.opened.clear();
                 a.second_dirty = true;
+                a.redraw();
 #ifdef __ANDROID__
                 SDL_StopTextInput(a.window);
 #endif
             }
             if (!play) SDL_SetWindowTitle(a.window, "Crystal32");
             if (!snap.empty() && t > after) { if (!save_png(a.r, snap)) code = 1; if (a.dual() && !second_fake_save(snap + ".second.png")) code = 1; run = false; }
+            if (check_idle) { // draw although nothing is new, and compare
+                SDL_Surface* px = SDL_RenderReadPixels(a.r, nullptr);
+                if (idle && before && px) {
+                    int wrong = px->w != before->w || px->h != before->h || (a.dual() && a.second_dirty);
+                    for (int y = 0; !wrong && y < px->h; y++) wrong = std::memcmp(static_cast<char*>(px->pixels) + y * px->pitch, static_cast<char*>(before->pixels) + y * before->pitch, size_t(px->w) * 4) != 0;
+                    skipped++;
+                    if (wrong) { missed++; std::printf("missed a change at %.2f s\n", t); }
+                }
+                SDL_DestroySurface(before);
+                before = px;
+            }
             const uint64_t t_draw = SDL_GetTicksNS();
             SDL_RenderPresent(a.r);
             if (const uint64_t t_end = SDL_GetTicksNS(); a.timing && play && t_end - now > 50000000)
                 SDL_Log("slow frame at %.2f s: background results %.0f ms, drawing %.0f ms, display %.0f ms", t, (t_jobs - now) / 1e6, (t_draw - t_jobs) / 1e6, (t_end - t_draw) / 1e6);
             if (!visible || hidden) SDL_Delay(16);
         }
+        SDL_DestroySurface(before);
+        if (check_idle) { std::printf("%d pictures drawn, %d left out, %d changes missed\n", drawn, skipped, missed); if (missed) code = 1; }
         SDL_RemoveEventWatch(Watch::saved, &play);
         play.reset();
         if (!hidden) a.save_settings();

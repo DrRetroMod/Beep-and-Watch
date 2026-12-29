@@ -127,6 +127,7 @@ void PlayScreen::event(const SDL_Event& e) {
             const auto key = std::make_pair(e.gaxis.which, src);
             const bool was = axes_.count(key) > 0, on = v > (was ? kLetGo : kPress);
             if (on == was) continue;
+            a_.redraw();
             if (on) axes_.insert(key); else axes_.erase(key);
             if (edit_.open) { if (on) edit_press(kPad, src, e.gaxis.which); }
             else pad(e.gaxis.which, src, on);
@@ -251,7 +252,7 @@ void PlayScreen::edit_pick(int i) {
     if (i == n) edit_.only_this = !edit_.only_this;
     if (i == n + 1) {
         a_.controls.reset(edit_.only_this ? game_.info->id : "");
-        edit_.note = edit_.only_this ? "This game uses the same controls as the others again." : "All games are back to the standard controls.";
+        edit_.note = edit_.only_this ? "This game is back to its standard controls." : "All games are back to the standard controls.";
     }
     if (i == n + 2) edit_close();
 }
@@ -346,7 +347,8 @@ void PlayScreen::edit_frame() {
             std::string t;
             for (int v : a_.controls.get(game_.info->id, d, rows[i])) t += (t.empty() ? "" : " / ") + source_name(d, v, a_.pad());
             const float w = b.x + b.w - m - x, use = d == kKeys ? b.w * .24f : w;
-            g.text(g.fit(t.empty() ? "-" : t, 15 * s, use - 8 * s), x, ty, 15 * s, d == kPad && !a_.pad() ? theme.soft : theme.ink);
+            const float full = g.text_width(t, 15 * s), size = full > use - 8 * s ? std::max(11 * s, 14.4f * s * (use - 8 * s) / full) : 15 * s; // long lists a little smaller
+            g.text(g.fit(t.empty() ? "-" : t, size, use - 8 * s), x, ty + (15 * s - size) / 2, size, d == kPad && !a_.pad() ? theme.soft : theme.ink);
             x += use;
         }
     }
@@ -466,7 +468,7 @@ void PlayScreen::controls(SDL_FRect area, bool large) {
     }
 }
 
-void PlayScreen::toolbar(float dt) {
+void PlayScreen::toolbar() {
     auto& g = *a_.g;
     const float s = a_.s, pad = 14 * s, bh = 32 * s;
     if (a_.button({pad, 10 * s, 84 * s, bh}, "Library")) closed = true;
@@ -500,7 +502,6 @@ void PlayScreen::toolbar(float dt) {
     const float tx = pad + 100 * s;
     if (vx > tx) g.text(vt, vx, 19 * s, 14 * s, theme.soft); else vx = vol.x;
     const std::string title = note_time_ > 0 ? note_ : game_.info->title;
-    note_time_ -= dt;
     if (vx - tx > 60 * s) g.text(g.fit(title, 18 * s, vx - tx - 16 * s, Weight::SemiBold), tx, 17 * s, 18 * s, theme.ink, Weight::SemiBold);
 }
 
@@ -580,13 +581,14 @@ void PlayScreen::start_hint(SDL_FRect area) {
     if (a < 0) return;
     const Device dev = a_.last_pad ? kPad : kKeys;
     const auto bound = a_.controls.get(game_.info->id, dev, slot_of(*game_.info, game_.info->inputs[a]));
-    std::string t = "Press Game A to start";
+    const std::string start = slot_name(*game_.info, slot_of(*game_.info, game_.info->inputs[a]));
+    std::string t = "Press " + start + " to start";
 #ifdef __ANDROID__
     const bool name = dev == kPad;
 #else
     const bool name = true;
 #endif
-    if (name && !bound.empty()) t = "Press " + source_name(dev, bound[0], a_.pad()) + " (Game A) to start";
+    if (name && !bound.empty()) t = "Press " + source_name(dev, bound[0], a_.pad()) + " (" + start + ") to start";
     auto& g = *a_.g;
     const float s = a_.s, size = 18 * s, w = g.text_width(t, size, Weight::SemiBold) + 36 * s;
     const SDL_FRect b{area.x + (area.w - w) / 2, area.y + 10 * s, w, 40 * s};
@@ -594,7 +596,19 @@ void PlayScreen::start_hint(SDL_FRect area) {
     g.text(t, b.x + 18 * s, b.y + (b.h - size) / 2, size, theme.back, Weight::SemiBold);
 }
 
-void PlayScreen::frame(float dt) {
+bool PlayScreen::tick(float dt) {
+    bool news = false;
+    if (note_time_ > 0 && (note_time_ -= dt) <= 0) news = true;
+    if (edit_.waiting > 0) { // the seconds are counted down on the screen
+        const float was = std::ceil(edit_.waiting);
+        edit_.waiting = std::max(0.f, edit_.waiting - dt);
+        news |= std::ceil(edit_.waiting) != was;
+    }
+    if (v_ && v_->update(run_->look(), a_.ghost)) news = a_.second_dirty = true;
+    return news || (a_.dual() && a_.second_dirty);
+}
+
+void PlayScreen::frame() {
     auto& g = *a_.g;
     if (!a_.panel && !edit_.open) for (auto& t : a_.second_events) pointer(600 + t.id, t.x, t.y, t.phase != 2);
     if (!a_.notice.empty()) { note_ = std::move(a_.notice); note_time_ = 5; a_.notice.clear(); }
@@ -608,31 +622,28 @@ void PlayScreen::frame(float dt) {
         release_all();
         a_.open_panel(std::move(p));
     }
-    if (edit_.waiting > 0 && (edit_.waiting -= dt) <= 0) { edit_.waiting = 0; a_.second_dirty = true; }
     rest();
     if (v_) {
         v_->edge = theme.edge;
         run_->volume = a_.volume;
-        if (v_->update(run_->look(), a_.ghost)) a_.second_dirty = true;
     }
-    const auto with_controls = [&](float step) { a_.with_panel([&] {
+    const auto with_controls = [&] { a_.with_panel([&] {
         const float s = a_.s, bar = 52 * s, pad = 14 * s;
         if (edit_.open) { edit_frame(); return; }
-        toolbar(step);
+        toolbar();
         if (error_.empty() && v_) { lower({pad, bar, a_.w - 2 * pad, a_.h - bar - pad}); start_hint({pad, bar, a_.w - 2 * pad, a_.h - bar - pad}); return; }
         const std::string t = !error_.empty() ? error_ : "Loading...";
         g.text(t, (a_.w - g.text_width(t, 20 * s)) / 2, a_.h / 2, 20 * s, error_.empty() ? theme.soft : theme.alert);
     }); };
     const auto display = [&] { upper({0, 0, a_.w, a_.h}); };
-    if (!a_.dual()) { with_controls(dt); return; }
+    if (!a_.dual()) { with_controls(); return; }
 
     // The second display is redrawn only when what it shows has changed.
     std::string now = std::to_string(a_.swap) + std::to_string(a_.close_up) + std::to_string(a_.screen_only) + std::to_string(edit_.open) + std::to_string(int(std::ceil(edit_.waiting))) + std::to_string(a_.show_keys) + std::to_string(a_.volume) + error_ + (a_.panel ? a_.panel->title + std::to_string(a_.panel->sel) : "") + (note_time_ > 0 ? note_ : "") + (v_ ? "v" + std::to_string(v_->data->view) : "");
     for (auto& [i, who] : held_) if (!who.empty()) now += "," + std::to_string(i);
     if (now != second_shown_) { second_shown_ = now; a_.second_dirty = true; }
-    if (a_.swap) with_controls(dt); else display();
-    if (!a_.swap) note_time_ -= dt;
-    if (a_.second_dirty) a_.draw_second([&] { if (a_.swap) display(); else with_controls(0); });
+    if (a_.swap) with_controls(); else display();
+    if (a_.second_dirty) a_.draw_second([&] { if (a_.swap) display(); else with_controls(); });
 }
 
 } // namespace ui

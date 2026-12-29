@@ -38,19 +38,32 @@ Crystal32 plays LCD handheld games of the 1980s the way the real units did. It e
 
 ## Controls
 
-These are the standard controls. Change them in a game under **Options > Change the controls**, for all games or just that one: choose a line, then press the key or button you want. If it was in use, the two swap. **Standard controls** brings these back.
+These are the standard controls. Change them in a game under **Options > Change the controls**, for all games or just that one: choose a line, then press the key or button you want. If it was in use, the other function keeps its other buttons or gets a free one. **Standard controls** brings these back.
 
 | | Keyboard | Controller |
 |---|---|---|
 | Move | Arrows or WASD | D-pad or left stick |
 | Units with a pair of buttons on each side: left pair | W, S | D-pad up, down |
 | Right pair | Up, Down | Top and bottom face buttons |
-| Action | Space or Return | Bottom or right face button |
+| Action | Space or Return | Any face button |
 | Game A, Game B | 1, 2 | Start, Select |
-| Time, Alarm | 3, 4 | L1, R1 |
+| Time, Alarm | 3, 4 | L2, R2 (also L1, R1 where the game does not use them) |
 | Reset (ACL) | Backspace | |
 | Options | O | Press left stick |
 | Back to the library | Esc | Press right stick |
+
+Some units are laid out differently, and their controls follow the unit:
+
+| Unit | Controls |
+|---|---|
+| One button for each thumb (Ball, Fire, Octopus, Pinball and others) | Also L1 and R1, or the left and the right or bottom face button |
+| Mickey & Donald | Mickey: D-pad up, down. Donald: left and right face button, or right stick |
+| Squish | Also left and right face button, or right stick |
+| Crab Grab | Up and down also on the top and bottom face button, or right stick |
+| Snoopy Tennis | Hit also on L1, up and down also on the right stick, as on the unit |
+| Black Jack | Hit: H or A. Stand: S or B. Double down: D or X. Enter: Return or Y |
+| Mario's Bombs Away | Up/Down button also on the up and down keys |
+| Spitball Sparky | Shoot also on the up key |
 
 Controllers work as soon as they are connected. If the system does not know a controller, the app assumes the usual button order; change what does not fit.
 
@@ -139,7 +152,7 @@ python3 tests/mame_trace.py MAME ROMDIR build/mac/gw-trace [game ...] -s 30 -j 2
 - `--render` replays a button script (`tick port mask pressed`, 32768 ticks a second) and fails if the game or any artwork will not load.
 - `mame_trace.py` compares every instruction with a real MAME.
 - `gw-clock ROMDIR [game ...]` finds where each game keeps the time; its output is `app/clocks.inc`.
-- For the app itself: `--second 1240x1080@1.5` simulates a second screen, `--snap FILE --after SECONDS` saves a picture, `--key SECONDS:WHAT` presses keys, clicks, touches or controller buttons, `--splash` shows the start screen in such runs, `--timing` reports loading and sound buffering, `--stall MS` holds up drawing every 2 seconds, `--theme light|dark` sets the background for that run, `--tap FILE` records the sound sent to the sound card.
+- For the app itself: `--second 1240x1080@1.5` simulates a second screen, `--snap FILE --after SECONDS` saves a picture, `--key SECONDS:WHAT` presses keys, clicks, touches or controller buttons, `--splash` shows the start screen in such runs, `--timing` reports loading, sound buffering and pictures drawn, `--check-idle` compares the pictures the app would leave out because nothing changed, `--stall MS` holds up drawing every 2 seconds, `--theme light|dark` sets the background for that run, `--tap FILE` records the sound sent to the sound card.
 
 `--data` keeps test settings and saves away from your own. `tools/make_logo.py` draws the logo and all icons.
 

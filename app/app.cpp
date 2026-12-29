@@ -398,10 +398,8 @@ void App::with_panel(const std::function<void()>& draw) {
     if (hit >= 0) { const auto f = panel->choices[hit].second; panel.reset(); clicked = false; second_dirty = true; f(); }
 }
 
-void App::toast(float dt) {
+void App::toast() {
     if (message.empty()) return;
-    if (!scanning && !importing) message_time += dt;
-    if (message_time > 8) { message.clear(); return; }
     const float size = 16 * s, tw = std::min(g->text_width(message, size, Weight::SemiBold), w - 72 * s);
     const SDL_FRect b{(w - tw) / 2 - 18 * s, h - 60 * s, tw + 36 * s, 40 * s};
     g->round(b, 10 * s, theme.ink);
@@ -445,6 +443,7 @@ void App::run_finished() {
     std::vector<std::function<void()>> now;
     { std::lock_guard<std::mutex> l(done_m); now.swap(done); }
     for (auto& f : now) f();
+    if (!now.empty()) redraw();
 }
 
 bool App::button(const SDL_FRect& b, const std::string& label, bool on) {

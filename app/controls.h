@@ -1,4 +1,4 @@
-// Which keys and controller buttons do what. Standard bindings for every game; the user can change
+// Which keys and controller buttons do what. Standard bindings that follow each unit; the user can change
 // them for all games or for one.
 #pragma once
 #include "../core/machine.h"
@@ -26,8 +26,9 @@ std::string slot_name(const gw::GameInfo& g, int slot);
 struct Controls {
     std::vector<int> get(const std::string& game, Device d, int slot) const;
     bool bound(const gw::GameInfo& g, Device d, int slot, int source) const;
-    // `source` becomes the only binding of `slot`. Whatever had it before gets the old binding instead when it
-    // would be left with nothing. Returns the name of that slot, if any.
+    std::map<int, std::vector<int>> all(const gw::GameInfo& g, Device d) const; // slot -> sources, never one source twice
+    // `source` becomes the only binding of `slot`. Whatever had it before keeps its others, or gets a free one.
+    // Returns the name of that slot, if any.
     std::string assign(const gw::GameInfo& g, bool only_this, Device d, int slot, int source);
     void reset(const std::string& game); // "": all games
     bool own(const std::string& game) const { return table_[0].count(game) || table_[1].count(game); }

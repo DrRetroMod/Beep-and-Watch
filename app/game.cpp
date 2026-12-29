@@ -86,8 +86,8 @@ void GameView::upload(SDL_Renderer* r) {
 }
 
 bool GameView::update(const gw::Snapshot& now, float ghost) {
+    bool changed = std::memcmp(shown_.held, now.held, sizeof now.held) != 0; // the pictures of the buttons
     shown_ = now;
-    bool changed = false;
     for (size_t i = 0; i < data->panels.size(); i++) {
         auto& p = *data->panels[i];
         const gw::Rect d = p.update(now, ghost);

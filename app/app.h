@@ -97,7 +97,7 @@ struct App {
     std::string notice;            // the same for the play screen, which shows it once
     float message_time = 0;
     void say(const std::string& text) { message = notice = text; message_time = 0; }
-    void toast(float dt);          // draws the message along the bottom of the library
+    void toast();          // draws the message along the bottom of the library
     void add_folder(const std::string& path);
     using Found = std::map<std::string, std::pair<std::string, std::string>>; // id -> ROM zip, artwork zip
     static Found scan(const std::vector<std::string>& folders);
@@ -152,6 +152,11 @@ struct App {
     bool hover(const SDL_FRect& b) const { return mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h; }
     bool button(const SDL_FRect& b, const std::string& label, bool on = false);
 
+    // The window is drawn again only when something may have changed: for a few frames after redraw(), since what is
+    // drawn also reacts to the pointer, and when tick() of the current screen says so.
+    std::atomic<int> redraws{3};
+    void redraw(int frames = 3) { if (redraws < frames) redraws = frames; }
+
     // Second display. poll_second() once per frame, then draw_second() if it needs a new picture.
     SecondInfo second;
     std::vector<Touch> second_events;
@@ -167,6 +172,7 @@ public:
     explicit LibraryScreen(App& a) : a_(a) {}
     std::string opened;            // set when the user picks a game
     void event(const SDL_Event& e);
+    bool tick(float dt);           // time passes; returns whether there is something new to draw
     void frame(float dt);
     void second_frame();           // the selected game, large
 private:
@@ -188,7 +194,8 @@ public:
     ~PlayScreen();
     bool closed = false;
     void event(const SDL_Event& e);
-    void frame(float dt);
+    bool tick(float dt);           // time passes; returns whether there is something new to draw
+    void frame();
     void save_state();
 private:
     void set(int input, int source, bool down);
@@ -214,7 +221,7 @@ private:
     void pointer(int id, float x, float y, bool down);
     void change_view();
     void reload_art(const std::string& path);
-    void toolbar(float dt);
+    void toolbar();
     void upper(SDL_FRect area);    // dual screen: the display without buttons
     void lower(SDL_FRect area);
     int quality() const;

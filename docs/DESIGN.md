@@ -98,7 +98,9 @@ MAME ROM zip + artwork zip
 
 **As built:** Options in a game chooses between the whole device and the screen only. Screen only uses the pack's own "Background Only" view (all 56 supplied packs have one) and otherwise cuts the LCDs out of the device. On two displays, Options can also turn the second one off, move the buttons to the other display, and choose what the other display shows.
 
-**As built, controls:** `app/controls.cpp` holds the standard keys and buttons and the changes to them, for all games or for one. Giving a button away swaps it, and `tests/controls_test.cpp` checks that no change on any game leaves two functions on one button. SDL knows the layout of most controllers; for others `map_unknown` assumes the usual order of plain USB pads.
+**As built, drawing:** the window is drawn only when something may have changed: for a few frames after any input, for a second after returning, and when `tick()` of the current screen reports a changed LCD, a message that ends or a countdown. Otherwise the loop waits for events and looks at the LCD every 8 ms. `--check-idle` draws anyway and fails if a picture that would have been left out differs.
+
+**As built, controls:** `app/controls.cpp` works out the standard keys and buttons from each unit's own layout (one button per thumb, corner pairs, split rockers) and holds the changes to them, for all games or for one. Changes come first; whatever loses its button that way keeps its others or gets a free one, and `tests/controls_test.cpp` checks that no change on any game leaves two functions on one button. SDL knows the layout of most controllers; for others `map_unknown` assumes the usual order of plain USB pads.
 
 **Android constraint (source).** SDL3 allows only one window on Android; a second returns "Android only supports one window". The second display therefore needs our own `Presentation` with its own GL surface, which is what Yokoi does.
 

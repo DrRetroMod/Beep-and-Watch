@@ -34,7 +34,7 @@ public:
     std::unique_ptr<GameData> data;
 
     void upload(SDL_Renderer* r);     // after images change
-    // Brings the LCD textures up to date. Returns whether anything changed.
+    // Brings the LCD textures and the buttons up to date. Returns whether anything changed.
     bool update(const gw::Snapshot& now, float ghost);
     bool update(float ghost) { return update(gw::Snapshot(*data->machine), ghost); }
     // Draws the current view, or just `region` of it (in view units), fitted into `area`.

@@ -95,6 +95,12 @@ void LibraryScreen::welcome() {
     if (!a_.message.empty()) centre(a_.message, y + 240 * s, 16 * s, theme.alert, Weight::SemiBold);
 }
 
+bool LibraryScreen::tick(float dt) {
+    bool news = scroll_ != target_ || reveal_ || (a_.dual() && a_.second_dirty);
+    if (!a_.message.empty() && !a_.games.empty() && !a_.scanning && !a_.importing && (a_.message_time += dt) > 8) { a_.message.clear(); news = true; }
+    return news;
+}
+
 void LibraryScreen::frame(float dt) {
     auto& g = *a_.g;
     const float s = a_.s;
@@ -119,6 +125,7 @@ void LibraryScreen::frame(float dt) {
     }
     target_ = std::clamp(target_, 0.f, limit);
     scroll_ += (target_ - scroll_) * std::min(1.f, dt * 18);
+    if (std::abs(target_ - scroll_) < .3f) scroll_ = target_;
 
     bool all = true;
     for (int i = 0; i < int(list.size()); i++) {
@@ -189,7 +196,7 @@ void LibraryScreen::frame(float dt) {
         const float bw = 84 * s;
         if (a_.button({a_.w - pad - bw, 20 * s, bw, 36 * s}, "Skip")) a_.answer("");
         else g.text(g.fit("Choose the game that " + a_.asks.front().name + " is for", 18 * s, a_.w - pad - bw - 16 * s - x, Weight::SemiBold), x, 29 * s, 18 * s, theme.ink, Weight::SemiBold);
-        a_.toast(dt);
+        a_.toast();
         return;
     }
     const std::string info = std::to_string(list.size()) + (list.size() == 1 ? " game" : " games");
@@ -208,7 +215,7 @@ void LibraryScreen::frame(float dt) {
         g.fill({box.x + 14 * s + tw, box.y + 9 * s, 1.5f * s, 18 * s}, theme.alert);
     }
     if (list.empty()) g.text("No game matches \"" + search_ + "\". Press Esc to clear the search.", pad, head + 30 * s, 18 * s, theme.ink);
-    a_.toast(dt);
+    a_.toast();
 }
 
 void LibraryScreen::second_frame() {
