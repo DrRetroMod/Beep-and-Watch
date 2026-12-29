@@ -162,6 +162,10 @@ python3 tests/mame_trace.py MAME ROMDIR build/mac/gw-trace [game ...] -s 30 -j 2
 
 ## Credits and licences
 
+Crystal32's own code is under the [MIT licence](LICENSE). The chip emulation in `core/` and the files in `third_party/` keep their own licences, and so does the Barlow font.
+
+**Artwork is not covered.** Artwork packs for the devices belong to the people who made them, and their terms apply.
+
 The chip emulation is derived from MAME (BSD-3-Clause; hap, Igor, Henrik Algestam and others). The app also uses SDL, pugixml, nanosvg, stb and the Barlow font. All notices: [third_party/LICENSES.md](third_party/LICENSES.md). How it works: [docs/DESIGN.md](docs/DESIGN.md).
 
 Crystal32 is not affiliated with MAME, Sharp or the makers of the original units.

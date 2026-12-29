@@ -56,7 +56,7 @@ jobs:
         with: { name: linux-pictures, path: out/*.png, retention-days: 7 }
       - name: Pack
         run: |
-          mkdir Crystal32 && cp build/linux/Crystal32 README.md assets/icon.png Crystal32/
+          mkdir Crystal32 && cp build/linux/Crystal32 README.md LICENSE assets/icon.png Crystal32/
           cp third_party/LICENSES.md Crystal32/LICENSES.md && strip Crystal32/Crystal32
           tar czf Crystal32-linux-x64.tar.gz Crystal32
       - uses: actions/upload-artifact@v7
@@ -99,6 +99,6 @@ jobs:
       - name: Pack
         run: |
           mkdir Crystal32 | Out-Null
-          Copy-Item build/windows/Release/Crystal32.exe, README.md, third_party/LICENSES.md Crystal32
+          Copy-Item build/windows/Release/Crystal32.exe, README.md, LICENSE, third_party/LICENSES.md Crystal32
       - uses: actions/upload-artifact@v7
         with: { name: Crystal32-windows-x64, path: Crystal32, retention-days: 14 }
