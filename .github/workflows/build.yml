@@ -31,9 +31,14 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build/linux -G Ninja
-          cmake --build build/linux --target crystal32 gw-controls-test
+          cmake --build build/linux --target crystal32 gw-controls-test gw-update-test
       - name: Controls test
         run: build/linux/gw-controls-test
+      - name: Updater test
+        run: |
+          mkdir up && python3 tests/update_server.py up/log > up/port &
+          sleep 3
+          build/linux/gw-update-test $(cat up/port) up up/log
       - name: Start without a window
         run: |
           mkdir -p out
@@ -70,7 +75,7 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build/windows -A x64
-          cmake --build build/windows --config Release --target crystal32 gw-controls-test --parallel
+          cmake --build build/windows --config Release --target crystal32 gw-controls-test gw-update-test --parallel
       - name: Controls test
         run: build/windows/Release/gw-controls-test.exe
       - name: Start without a window

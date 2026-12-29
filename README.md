@@ -14,8 +14,9 @@ Crystal32 plays LCD handheld games of the 1980s the way the real units did. It e
 - Emulates the SM5A, SM510, SM511 and SM512 chips instruction by instruction, with their sound
 - 56 games checked: picture, sound, every button, saving and clock
 - Library with a picture of each game, and search
-- Whole device, or only the screen
-- Two screens: a fold-out unit is split at its hinge, as on the real one
+- Whole device, or only the LCD, cut out cleanly without its frame
+- Two displays: a fold-out unit is split at its hinge, with both halves the same size in the hand
+- Nothing but the game while playing; everything else is in a menu that pauses it
 - Keyboard, controller, mouse and touch; every key and button can be changed
 - Games save themselves, and their clocks stay right while the app is closed
 - Light, dark or automatic background
@@ -38,7 +39,7 @@ Crystal32 plays LCD handheld games of the 1980s the way the real units did. It e
 
 ## Controls
 
-These are the standard controls. Change them in a game under **Options > Change the controls**, for all games or just that one: choose a line, then press the key or button you want. If it was in use, the other function keeps its other buttons or gets a free one. **Standard controls** brings these back.
+These are the standard controls. Change them in a game under **Menu > Controls**, for all games or just that one: choose a line, then press the key or button you want. If it was in use, the other function keeps its other buttons or gets a free one. **Standard controls** brings these back.
 
 | | Keyboard | Controller |
 |---|---|---|
@@ -48,9 +49,12 @@ These are the standard controls. Change them in a game under **Options > Change 
 | Action | Space or Return | Any face button |
 | Game A, Game B | 1, 2 | Start, Select |
 | Time, Alarm | 3, 4 | L2, R2 (also L1, R1 where the game does not use them) |
-| Reset (ACL) | Backspace | |
-| Options | O | Press left stick |
-| Back to the library | Esc | Press right stick |
+| ACL (reset) | Backspace | |
+| Menu, and back to the game | Esc or O | Press left stick, or Back |
+| Next layout | F | Press right stick |
+| Swap screens | Tab | Hold right stick |
+
+With a finger: touch and hold anywhere beside the unit's buttons to open the menu.
 
 Some units are laid out differently, and their controls follow the unit:
 
@@ -67,26 +71,46 @@ Some units are laid out differently, and their controls follow the unit:
 
 Controllers work as soon as they are connected. If the system does not know a controller, the app assumes the usual button order; change what does not fit.
 
-Two-player games: player 1 uses WASD and Space, player 2 uses arrows and Return. The first controller is player 1, the second player 2. You can also click or touch the buttons on the unit and the labels below it.
+Two-player games: player 1 uses WASD and Space, player 2 uses arrows and Return. The first controller is player 1, the second player 2. You can also click or touch the buttons on the unit.
 
-More keys: F screen only, V next artwork view, K key labels, M mute, - and = volume, Tab swap the two screens, F2 background, F11 full screen.
+More keys: V next artwork view, K button guide, M mute, - and = volume, F2 light or dark, F11 full screen.
 
-## Options in a game
+## The menu
 
-- **Show**: the whole device, or the screen only
-- **Key labels** and **Unlit LCD parts**: on or off
-- **Artwork view**: the other pictures in the artwork pack
-- **Import artwork** and **Change the controls**
-- With two screens: use both or one, which screen has the buttons, and whether the other shows half the device or a close-up
+The game waits while the menu is open. It works with the D-pad, the keyboard, the mouse and touch. On a computer, move the mouse to see the menu button. On phones without a controller it stays in the corner.
 
-The game waits while Options is open.
+- **Layout**: see below
+- **Swap screens**, with two displays
+- **Settings**: volume, light or dark, black or plain surround, button guide, artwork view, unlit LCD parts, one display or both, artwork import
+- **Controls**: change any key or button
+- **Library**: leave the game, which is saved
+
+The **button guide** is a quiet row with the names of the buttons this game uses, for the controller or keyboard you are holding. The picture makes room for it.
+
+## Layouts
+
+**Menu > Layout** lists them, each with a small drawing of what goes where, and shows your choice behind the menu at once. The button for the next layout goes through the same list. Each game remembers its own. **Use for all** in the menu makes the current one the standard for that kind of game.
+
+| | Choices |
+|---|---|
+| One display | Whole device, or LCD only |
+| Two displays, game with one LCD | The LCD large on one display, with the button guide, the **whole device**, touch buttons or nothing on the other. Or the whole device, with nothing, touch buttons or the button guide |
+| Two displays, fold-out game | Whole device or LCDs only, each at the same size on both displays or as large as each display allows |
+
+Side-by-side units (Mario Bros., Rain Shower, Life Boat) stay together on the game display, because their picture runs from one LCD into the other. The rest works as for games with one LCD.
+
+The app asks the system for the real size of the displays, and knows those of the AYN Thor. If the halves of a unit do not match on your device, use **Settings > Match size of the lower half**.
+
+## Updates
+
+Crystal32 asks GitHub once a day, in the library and never during a game, whether there is a newer release. It sends nothing about you or your device. **Settings** in a game's menu has a switch for this and **Check for updates**. On Android the app can download the new version, check it and hand it to Android's installer, which asks you first. Elsewhere it opens the release's page.
 
 ## Artwork
 
-Press **Import artwork** in the library or in a game's Options. Choose one or more MAME artwork `.zip` files, or a folder of packs. On a computer you can also drop them on the window. Unpacked folders with a `.lay` file work too. Unpack `.7z` files first.
+Press **Import artwork** in the library or in a game's Settings. Choose one or more MAME artwork `.zip` files, or a folder of packs. On a computer you can also drop them on the window. Unpacked folders with a `.lay` file work too. Unpack `.7z` files first.
 
 - The app finds the game by the file name, then by the layout inside. If neither is clear, it asks.
-- An imported pack replaces the artwork in use. **Import artwork** in the game's Options then offers the way back.
+- An imported pack replaces the artwork in use. **Import artwork** in the game's Settings then offers the way back.
 - Single files are copied into the app's own folder. Packs in a folder are read where they are.
 - A damaged pack is refused, and the artwork you had stays.
 

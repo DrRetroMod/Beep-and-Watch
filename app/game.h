@@ -15,7 +15,7 @@ struct GameData {
     std::vector<gw::View> views;
     int view = 0;
     std::map<std::string, gw::Image> images; // for the chosen view
-    std::string error, warning;
+    std::string error, warning, rom_note; // rom_note: the game works, but a ROM is not the usual one
 };
 
 // `view` < 0 picks the default. `quality` is the longest image side worth keeping.
@@ -45,6 +45,15 @@ public:
     Color edge{0, 0, 0, 0};
     const gw::RectF& bounds() const { return data->views[data->view].bounds; }
     gw::RectF lcd_bounds(int screen) const; // -1: all of them
+    // The visible opening of an LCD, without the frame around it, measured from the pictures. After upload().
+    struct Opening { gw::RectF box; float radius = 0; std::vector<float> sides; }; // in view units; radius of its corners; from top to bottom, how far the frame reaches in on both sides
+    void measure(SDL_Renderer* r);
+    const Opening& opening(int screen) const { return openings_[size_t(screen)]; }
+    // Draws one LCD with its printed background and nothing around it. `box` is exactly what it fills; `around` is the colour beside it.
+    // Fills `box`, which has the shape of `region`, with exactly that part.
+    void draw_part(SDL_Renderer* r, SDL_FRect box, const gw::RectF& region, bool buttons);
+    void draw_lcd(Gfx& g, int screen, SDL_FRect box, Color around);
+    void follow(const GameView& v) { from_ = &v; } // shows the LCDs and pressed buttons of this one: the same game, other pictures
     int input_at(float x, float y) const; // index into info->inputs, or -1
     const std::vector<HitArea>& hits() const { return hits_; }
     bool has_button_art() const; // does this view have on-unit buttons to press?
@@ -54,7 +63,11 @@ private:
     std::map<std::string, Tex> tex_;
     std::vector<Texture> screens_;
     std::vector<HitArea> hits_;
+    std::vector<Opening> openings_;
+    bool blank_ = false;          // measure(): LCDs as plain light areas
+    bool exact_ = false;          // draw(): `area` has the shape of the region, fill just that
     gw::Snapshot shown_;
+    const GameView* from_ = this;
     Halo halo_;
 };
 

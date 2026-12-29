@@ -2,6 +2,7 @@
 #include "../app/controls.h"
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <set>
 using namespace ui;
 static int bad = 0;
@@ -14,7 +15,7 @@ static std::string doubled(const Controls& c, const gw::GameInfo& g) {
         for (int player = 1; player <= 2; player++) {
             std::map<int, int> seen;
             auto slots = slots_of(g);
-            slots.push_back(kSlotLibrary); slots.push_back(kSlotOptions);
+            slots.insert(slots.end(), std::begin(kAppSlots), std::end(kAppSlots));
             for (int s : slots) {
                 if (d == kPad && s >= 100 && s / 100 != player) continue; // the other controller
                 if (const auto a = all.find(d == kPad ? s % 100 : s); a != all.end()) for (int v : a->second) if (!seen.emplace(v, s).second) return std::string(g.id) + ": " + source_name(d, v) + " is both " + slot_name(g, seen[v]) + " and " + slot_name(g, s);
@@ -79,6 +80,16 @@ int main() {
     expect(r.bound(ball, kKeys, left, SDL_SCANCODE_H), "a change for all games also reaches a game with its own");
     r.reset("");
     expect(r.get("gnw_ball", kKeys, right) == Controls().get("gnw_ball", kKeys, right) && !r.own("gnw_ball"), "back to standard");
+    { // settings of 0.0.1: a button for the library and one for Options, both open the menu now
+        { std::ofstream f(std::filesystem::u8path(file)); f << "pad * 90 5\npad * 0 8\nkeys gnw_ball 90 20\nkeys gnw_ball 91 25\n"; }
+        Controls o;
+        o.load(file);
+        std::filesystem::remove(std::filesystem::u8path(file));
+        expect(o.get("gnw_dkong", kPad, kSlotMenu) == std::vector<int>({SDL_GAMEPAD_BUTTON_LEFT_STICK, 5}), "old library button opens the menu");
+        expect(o.get("gnw_ball", kKeys, kSlotMenu) == std::vector<int>({25, 20}), "old library and Options keys both open the menu");
+        expect(o.bound(kong, kPad, 0, SDL_GAMEPAD_BUTTON_RIGHT_STICK) && !o.bound(kong, kPad, kSlotLayout, SDL_GAMEPAD_BUTTON_RIGHT_STICK), "the user's own use of the right stick stays");
+        for (auto* g : gw::all_games()) expect(doubled(o, *g).empty(), "old settings: " + doubled(o, *g));
+    }
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);
     return bad != 0;
 }

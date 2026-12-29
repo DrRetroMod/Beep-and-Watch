@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -31,20 +32,28 @@ std::vector<int> slots_of(const gw::GameInfo& g) {
 }
 
 std::string slot_name(const gw::GameInfo& g, int slot) {
-    if (slot == kSlotLibrary) return "Back to the library";
-    if (slot == kSlotOptions) return "Options";
+    if (slot == kSlotMenu) return "Menu";
+    if (slot == kSlotLayout) return "Next layout";
+    if (slot == kSlotSwap) return "Swap screens";
     std::string own;
     for (int i = 0; i < g.input_count; i++) if (slot_of(g, g.inputs[i]) == slot && g.inputs[i].label) { own = g.inputs[i].label; break; }
     const std::string id = g.id;
-    if (id == "gnw_flagman" && own.size() == 1) return "Button " + own; // numbered on the unit
+    if (id == "gnw_flagman" && own.size() == 1) return own; // numbered on the unit
+    // What is printed on the unit, where it is more than the standard names below. Judge's is Japanese: hit, and run away.
+    static const std::map<std::pair<std::string, Action>, const char*> printed = {
+        {{"gnw_mickdon", Action::Up}, "Mickey Mouse up"}, {{"gnw_mickdon", Action::Down}, "Mickey Mouse down"}, // a rocker for each of them
+        {{"gnw_mickdon", Action::Left}, "Donald Duck left"}, {{"gnw_mickdon", Action::Right}, "Donald Duck right"},
+        {{"gnw_mario", Action::LUp}, "Luigi up"}, {{"gnw_mario", Action::LDown}, "Luigi down"},
+        {{"gnw_mario", Action::RUp}, "Mario up"}, {{"gnw_mario", Action::RDown}, "Mario down"},
+        {{"gnw_fireatk", Action::LUp}, "Hit left up"}, {{"gnw_fireatk", Action::LDown}, "Hit left down"},
+        {{"gnw_fireatk", Action::RUp}, "Hit right up"}, {{"gnw_fireatk", Action::RDown}, "Hit right down"},
+        {{"gnw_bfight", Action::Up}, "Warp up"}, {{"gnw_bfight", Action::Down}, "Warp down"},
+        {{"gnw_zelda", Action::Down}, "Water of life"}, // where the other three have an arrow
+        {{"gnw_rshower", Action::Button1}, "Move L/R"},
+        {{"gnw_dkong", Action::Button1}, "Start / Jump"},
+    };
+    if (const auto p = printed.find({id, Action(slot)}); p != printed.end()) return p->second;
     std::string t;
-    if (id == "gnw_mickdon") switch (Action(slot)) { // a rocker for each of them
-    case Action::Up: return "Mickey up";
-    case Action::Down: return "Mickey down";
-    case Action::Left: return "Donald left";
-    case Action::Right: return "Donald right";
-    default: break;
-    }
     switch (Action(slot % 100)) {
     case Action::Up: t = "Up"; break;
     case Action::Down: t = "Down"; break;
@@ -63,11 +72,21 @@ std::string slot_name(const gw::GameInfo& g, int slot) {
     case Action::GameB: return own.empty() ? "Game B" : own; // or "Continue"
     case Action::Time: return "Time";
     case Action::Alarm: return "Alarm";
-    case Action::Acl: return "Reset";
+    case Action::Acl: return "ACL";
     default: return "";
     }
     if (own.size() < 3) return t;
     return slot < 100 ? own : own.rfind("P1 ", 0) == 0 || own.rfind("P2 ", 0) == 0 ? own.substr(3) : own;
+}
+
+std::string pad_name(const gw::GameInfo& g) {
+    const std::string id = g.id;
+    if (id == "gnw_dkjr" || id == "gnw_mariocm") return "Control";
+    for (const char* n : {"gnw_bfightn", "gnw_bsweep", "gnw_climbern", "gnw_dkjrp", "gnw_dkong", "gnw_dkong2", "gnw_gcliff", "gnw_ghouse", "gnw_mbaway", "gnw_popeyep", "gnw_rshower", "gnw_smbn", "gnw_snoopyp"})
+        if (id == n) return "Controller";
+    std::string t; // the names of the single buttons
+    for (int s : slots_of(g)) if (const std::string n = slot_name(g, s); n == "Up" || n == "Down" || n == "Left" || n == "Right") if (s < 100) t += (t.empty() ? "" : " / ") + n;
+    return t.empty() || id == "gnw_zelda" ? "Move" : t; // only arrows, or nothing to read on the unit
 }
 
 // The standard controls follow the unit itself, so that each thumb does what it did there.
@@ -119,8 +138,8 @@ static std::vector<int> standard_pad(const gw::GameInfo& g, int slot) {
     case int(Action::GameB): return {SDL_GAMEPAD_BUTTON_BACK};
     case int(Action::Time): v = {l2}; return also(!u.pair && !u.hit_left, {L1}); // small controllers have only L1 and R1
     case int(Action::Alarm): v = {r2}; return also(!u.pair && !u.hit_left, {R1});
-    case kSlotLibrary: return {SDL_GAMEPAD_BUTTON_RIGHT_STICK};
-    case kSlotOptions: return {SDL_GAMEPAD_BUTTON_LEFT_STICK};
+    case kSlotMenu: return {SDL_GAMEPAD_BUTTON_LEFT_STICK};
+    case kSlotLayout: return {SDL_GAMEPAD_BUTTON_RIGHT_STICK}; // held: swaps the screens
     default: return {};
     }
 }
@@ -162,8 +181,9 @@ static std::vector<int> standard_keys(const gw::GameInfo& g, int slot) {
     case int(Action::Time): return {SDL_SCANCODE_3};
     case int(Action::Alarm): return {SDL_SCANCODE_4};
     case int(Action::Acl): return {SDL_SCANCODE_BACKSPACE};
-    case kSlotLibrary: return {SDL_SCANCODE_ESCAPE};
-    case kSlotOptions: return {SDL_SCANCODE_O};
+    case kSlotMenu: return {SDL_SCANCODE_O}; // and Escape, always
+    case kSlotLayout: return {SDL_SCANCODE_F};
+    case kSlotSwap: return {SDL_SCANCODE_TAB};
     default: return {};
     }
 }
@@ -173,7 +193,7 @@ static std::vector<int> standard_keys(const gw::GameInfo& g, int slot) {
 std::map<int, std::vector<int>> Controls::all(const gw::GameInfo& g, Device d) const {
     std::map<int, std::vector<int>> normal, out;
     auto slots = slots_of(g);
-    slots.insert(slots.end(), {kSlotLibrary, kSlotOptions});
+    slots.insert(slots.end(), std::begin(kAppSlots), std::end(kAppSlots));
     for (int s : slots) normal[key(d, s)] = d == kPad ? standard_pad(g, s) : standard_keys(g, s);
     std::set<int> used;
     const auto take = [&](int slot, const std::vector<int>& from) {
@@ -222,7 +242,7 @@ std::string Controls::assign(const gw::GameInfo& g, bool only_this, Device d, in
     table_[d][only_this ? g.id : ""][key(d, slot)] = {source};
     for (int s : slots_of(g)) // who had it before?
         if (const auto o = before.find(key(d, s)); o != before.end() && key(d, s) != key(d, slot) && std::count(o->second.begin(), o->second.end(), source)) return slot_name(g, s);
-    for (int s : {kSlotLibrary, kSlotOptions})
+    for (int s : kAppSlots)
         if (const auto o = before.find(s); o != before.end() && s != slot && std::count(o->second.begin(), o->second.end(), source)) return slot_name(g, s);
     return "";
 }
@@ -243,6 +263,12 @@ void Controls::load(const std::string& file) {
         std::vector<int> v;
         for (int s; in >> s;) if (s >= 0 && s < (dev == "keys" ? int(SDL_SCANCODE_COUNT) : axis_source(SDL_GAMEPAD_AXIS_COUNT, false))) v.push_back(s);
         table_[dev == "pad"][game == "*" ? "" : game][slot] = v;
+    }
+    // A button chosen for "Back to the library" in 0.0.1 opens the menu, next to those that did already
+    for (int d = 0; d < 2; d++) for (auto& [game, slots] : table_[d]) if (const auto old = slots.find(90); old != slots.end()) {
+        auto& v = slots.try_emplace(kSlotMenu, std::vector<int>{d ? int(SDL_GAMEPAD_BUTTON_LEFT_STICK) : int(SDL_SCANCODE_O)}).first->second;
+        for (int n : old->second) if (std::find(v.begin(), v.end(), n) == v.end()) v.push_back(n);
+        slots.erase(90);
     }
 }
 

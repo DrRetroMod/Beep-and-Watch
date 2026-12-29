@@ -51,6 +51,14 @@ void Worker::loop() {
 // --- settings ----------------------------------------------------------------
 
 void App::load_settings() {
+    guide[1] = true;
+#ifdef GW_MOBILE
+    guide[0] = false;
+#else
+    guide[0] = true;
+#endif
+    usual[0].device = false;
+    bool lcds = false, large = false, layouts_known = false;
     std::ifstream f(fs::u8path(pref + "settings.txt"));
     for (std::string line; std::getline(f, line);) {
         const auto sp = line.find(' ');
@@ -61,21 +69,49 @@ void App::load_settings() {
         else if (k == "ghost") ghost = std::clamp(float(std::atof(v.c_str())), 0.f, .3f);
         else if (k == "theme" && !mode_fixed) mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System;
         else if (k == "keys") show_keys = v == "1";
-        else if (k == "swap") swap = v == "1";
-        else if (k == "closeup") close_up = v == "1";
+        else if (k == "swap") { int one = 0, two = -1; std::sscanf(v.c_str(), "%d %d", &one, &two); swap[0] = one != 0; swap[1] = two < 0 ? swap[0] : two != 0; }
+        else if (k == "closeup") large = v == "1"; // up to 0.0.1
         else if (k == "onescreen") one_screen = v == "1";
         else if (k == "starts") starts = std::atoi(v.c_str());
-        else if (k == "screenonly") screen_only = v == "1";
+        else if (k == "screenonly") lcds = v == "1"; // up to 0.0.1
+        else if (k == "guide") { int one = guide[0], two = guide[1]; std::sscanf(v.c_str(), "%d %d", &one, &two); guide[0] = one != 0; guide[1] = two != 0; }
+        else if (k == "updates") { long long last = 0; int on = 1; std::sscanf(v.c_str(), "%d %lld", &on, &last); update_auto = on != 0; update_last = last; }
+        else if (k == "skipupdate") update_skip = v;
+        else if (k == "noted") noted.insert(v);
+        else if (k == "black") black = v == "1";
+        else if (k == "match") match = std::clamp(float(std::atof(v.c_str())), .7f, 1.4f);
+        else if (k == "layout") {
+            char id[64];
+            int kind = 0, device = 0, fill = 0, beside = 0;
+            if (std::sscanf(v.c_str(), "%63[^/]/%d %d %d %d", id, &kind, &device, &fill, &beside) != 5 || kind < 0 || kind > 3 || beside < 0 || beside > 3 || (beside == 3 && device)) continue;
+            const Layout l{device != 0, fill != 0, Beside(beside)};
+            if (std::string(id) == "*") usual[kind] = l; else layouts[id + ("/" + std::to_string(kind))] = l;
+            layouts_known = true;
+        }
         else if (k == "last") last_game = v;
         else if (k == "view") { const auto p = v.find(' '); if (p != std::string::npos) views[v.substr(0, p)] = v.substr(p + 1); }
+    }
+    if (!layouts_known) { // what was chosen in 0.0.1
+        if (lcds) for (int i : {1, 2, 3}) usual[i].device = false;
+        if (large) usual[1] = {false, true, Beside::Guide};
+#ifndef GW_MOBILE
+        guide[0] = show_keys;
+#endif
     }
 }
 
 void App::save_settings() {
     std::ofstream f(fs::u8path(pref + "settings.txt"));
     for (auto& d : folders) f << "folder " << d << "\n";
-    f << "volume " << volume << "\nghost " << ghost << "\nkeys " << (show_keys ? 1 : 0) << "\nswap " << (swap ? 1 : 0) << "\ncloseup " << (close_up ? 1 : 0) << "\nonescreen " << (one_screen ? 1 : 0) << "\nscreenonly " << (screen_only ? 1 : 0) << "\nstarts " << starts << "\nlast " << last_game << "\n";
+    f << "volume " << volume << "\nghost " << ghost << "\nkeys " << (show_keys ? 1 : 0) << "\nswap " << int(swap[0]) << ' ' << int(swap[1]) << "\nonescreen " << (one_screen ? 1 : 0) << "\nstarts " << starts << "\nlast " << last_game << "\n";
     if (!mode_fixed) f << "theme " << (mode == Mode::Light ? "light" : mode == Mode::Dark ? "dark" : "system") << "\n";
+    f << "guide " << int(guide[0]) << ' ' << int(guide[1]) << "\nblack " << int(black) << "\nmatch " << match << "\n";
+    f << "updates " << int(update_auto) << ' ' << update_last << "\n";
+    if (!update_skip.empty()) f << "skipupdate " << update_skip << "\n";
+    for (auto& n : noted) f << "noted " << n << "\n";
+    const auto put = [&](const std::string& who, const Layout& l) { f << "layout " << who << ' ' << int(l.device) << ' ' << int(l.fill) << ' ' << int(l.beside) << "\n"; };
+    for (int i = 0; i < 4; i++) put("*/" + std::to_string(i), usual[i]);
+    for (auto& [who, l] : layouts) put(who, l);
     for (auto& [g, v] : views) f << "view " << g << ' ' << v << "\n";
 }
 
@@ -511,10 +547,10 @@ void App::poll_second() {
     if (!second_events.empty()) second_dirty = true;
     if (second.w > 0 && one_screen) { // plain, once
         second_events.clear();
-        const uint32_t look = uint32_t(theme.back.r) << 16 | uint32_t(theme.back.g) << 8 | theme.back.b;
+        const uint32_t look = 0;
         if (blank_ != std::make_pair(second.generation, look)) {
             std::vector<uint8_t> px(size_t(second.w) * second.h * 4, 255);
-            for (size_t i = 0; i < px.size(); i += 4) { px[i] = theme.back.r; px[i + 1] = theme.back.g; px[i + 2] = theme.back.b; }
+            for (size_t i = 0; i < px.size(); i += 4) px[i] = px[i + 1] = px[i + 2] = 0;
             second_present(px.data(), second.w, second.h, second.w * 4);
             blank_ = {second.generation, look};
         }

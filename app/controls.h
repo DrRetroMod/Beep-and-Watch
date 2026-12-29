@@ -11,7 +11,8 @@ namespace ui {
 
 // A slot is something that can be bound: a game action (gw::Action), or one of the app's own.
 // Games for two players at once have separate keys for each: +100 for player 1, +200 for player 2.
-constexpr int kSlotLibrary = 90, kSlotOptions = 91;
+constexpr int kSlotMenu = 91, kSlotLayout = 92, kSlotSwap = 93; // 90 was a way straight to the library up to 0.0.1; it opens the menu now
+constexpr int kAppSlots[] = {kSlotMenu, kSlotLayout, kSlotSwap};
 enum Device { kKeys, kPad };
 
 // Controller sources: SDL_GamepadButton as it is, and each direction of each axis from kAxis on.
@@ -21,6 +22,7 @@ constexpr int axis_source(int axis, bool positive) { return kAxis + axis * 2 + p
 bool two_player(const gw::GameInfo& g);
 int slot_of(const gw::GameInfo& g, const gw::InputDef& in);    // -1: not for playing
 std::vector<int> slots_of(const gw::GameInfo& g);              // the game's own, in the order to show them
+std::string pad_name(const gw::GameInfo& g); // what is printed at its direction buttons
 std::string slot_name(const gw::GameInfo& g, int slot);
 
 struct Controls {

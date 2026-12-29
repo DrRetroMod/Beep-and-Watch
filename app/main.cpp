@@ -61,6 +61,7 @@ int render(App& a, const std::string& id, const std::string& script, float secon
     auto d = load_game(*e->info, e->rom, e->art, view, 4096);
     if (!d->error.empty()) { std::fprintf(stderr, "%s: %s\n", id.c_str(), d->error.c_str()); return 1; }
     int code = 0;
+    if (!d->rom_note.empty()) std::fprintf(stderr, "%s: %s\n", id.c_str(), d->rom_note.c_str());
     if (!d->warning.empty()) {
         std::fprintf(stderr, "%s: %s\n", id.c_str(), d->warning.c_str());
         if (d->warning.find("rtwork") != std::string::npos) code = 1;
@@ -94,7 +95,16 @@ int render(App& a, const std::string& id, const std::string& script, float secon
         SDL_SetRenderDrawColor(a.r, Uint8(a.back >> 16), Uint8(a.back >> 8), Uint8(a.back), 255);
         SDL_RenderClear(a.r);
         v.update(0);
-        v.draw(a.r, {0, 0, a.w, a.h});
+        if (a.back & 0x1000000) { // --back 1RRGGBB: each LCD as it is cut out, one above the other
+            v.measure(a.r);
+            const int n = e->info->screen_count;
+            for (int i = 0; i < n; i++) {
+                const auto& o = v.opening(i);
+                const float k = std::min(a.w / o.box.w, (a.h - 10) / n / o.box.h), w = std::floor(o.box.w * k), h = std::floor(o.box.h * k);
+                v.draw_lcd(*a.g, i, {std::floor((a.w - w) / 2), std::floor(i * (a.h - 10) / n + i * 10), w, h}, {Uint8(a.back >> 16), Uint8(a.back >> 8), Uint8(a.back)});
+                std::printf("%s %d  %.0f,%.0f %.0fx%.0f r%.0f of %.0fx%.0f%s\n", id.c_str(), i, o.box.x, o.box.y, o.box.w, o.box.h, o.radius, v.bounds().w, v.bounds().h, o.sides.empty() ? "" : " stepped");
+            }
+        } else v.draw(a.r, {0, 0, a.w, a.h});
         if (!save_png(a.r, png)) { std::fprintf(stderr, "cannot write %s\n", png.c_str()); code = 1; }
     }
     if (!wav.empty()) {
@@ -284,6 +294,7 @@ int check(App& a, const std::string& out, const std::vector<std::string>& only) 
                 const auto& in = e.info->inputs[i];
                 problems += " [no reaction: port " + std::to_string(in.port) + " mask " + std::to_string(in.mask) + " key " + slot_name(*e.info, slot_of(*e.info, in)) + "]";
             }
+        if (!v->data->rom_note.empty()) problems += " (" + v->data->rom_note + ")";
         if (!v->data->warning.empty()) problems += " (" + v->data->warning + ")";
         std::printf("%-14s lit %3d  sound edges %6zu  buttons on art %s%s\n", id.c_str(), lit, edges, v->has_button_art() ? "yes" : "no ", ((unclickable.empty() ? "" : " (not on art:" + unclickable + ")") + problems).c_str());
         std::fflush(stdout);
@@ -348,7 +359,8 @@ int main(int argc, char** argv) {
     int skipped = 0, missed = 0;
     float after = 3;
     int ww = 1180, wh = 800;
-    std::vector<std::pair<float, std::string>> typed; // --key SECONDS:NAME, click@X,Y, tap2@X,Y, pad@BUTTON or drop@PATH, for tests
+    float ui_scale = 0;
+    std::vector<std::pair<float, std::string>> typed; // --key SECONDS:NAME, click@X,Y, move@X,Y, tap@X,Y, tap2@X,Y, pad@BUTTON or drop@PATH, for tests
     for (int i = 1; i < argc; i++) {
         const std::string o = argv[i];
         const auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -360,6 +372,7 @@ int main(int argc, char** argv) {
         else if (o == "--size") std::sscanf(next().c_str(), "%dx%d", &ww, &wh);
         else if (o == "--key") { const auto v = next(); const auto p = v.find(':'); if (p != std::string::npos) typed.push_back({float(std::atof(v.c_str())), v.substr(p + 1)}); }
         else if (o == "--second") { int sw = 0, sh = 0; float k = 1; if (std::sscanf(next().c_str(), "%dx%d@%f", &sw, &sh, &k) >= 2) second_fake(sw, sh, k); }
+        else if (o == "--scale") ui_scale = float(std::atof(next().c_str())); // as if the display had this one
         else if (o == "--timing") a.timing = true;
         else if (o == "--theme") { const auto v = next(); a.mode_fixed = true; a.mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System; }
         else if (o == "--stall") a.stall = std::atoi(next().c_str());
@@ -379,13 +392,14 @@ int main(int argc, char** argv) {
         else if (o == "--wav") wav = next();
         else if (o.rfind("gnw_", 0) == 0) only.push_back(o);
     }
+    if (const auto two = second_info(); two.w > 0) second_sizes({ww, wh, 0, 0, ui_scale > 0 ? ui_scale : 1}, {two.w, two.h, 0, 0, two.scale}, "AYN Thor"); // simulated: the real sizes of a Thor if the resolutions are its own
     const bool art_job = !imports.empty() || !undo.empty() || all_views;
     const bool hidden = art_job || !snap.empty() || !check_dir.empty() || !render_id.empty();
     if (hidden) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"), SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"); // fingers are handled as fingers
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2"); // a stray swipe does not leave the game
-    SDL_SetAppMetadata("Crystal32", "0.0.1", "app.crystal32");
+    SDL_SetAppMetadata("Crystal32", kVersion, "app.crystal32");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) { std::fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     if (SDL_Rect room; !hidden && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &room)) { // small screens: leave space for the title bar and frame
         ww = std::min(ww, std::max(480, room.w - 24));
@@ -436,6 +450,7 @@ int main(int argc, char** argv) {
     else if (!check_dir.empty()) code = check(a, check_dir, only);
     else {
         LibraryScreen lib(a);
+        if (!hidden) a.updates_start();
         std::unique_ptr<PlayScreen> play;
         lib.opened = start;
         a.mark("ready to draw");
@@ -564,8 +579,11 @@ int main(int argc, char** argv) {
             if (!drops.empty()) { a.dropped(drops); drops.clear(); }
             const float t = (SDL_GetTicksNS() - begun) / 1e9f;
             a.started = t > 2; // controllers found at the start are nothing new
-            for (auto& [when, name] : typed) {
+            for (auto& [when, what] : typed) {
                 if (when < 0 || t < when) continue;
+                const bool longer = what.rfind("hold:", 0) == 0; // hold:NAME keeps it down for a second
+                const std::string name = longer ? what.substr(5) : what;
+                const float down = longer ? 1.f : .2f;
                 SDL_Event k{};
                 float cx = 0, cy = 0;
                 if (std::sscanf(name.c_str(), "click@%f,%f", &cx, &cy) == 2) {
@@ -574,7 +592,15 @@ int main(int argc, char** argv) {
                     k.button.down = true;
                     k.button.x = cx; k.button.y = cy;
                     handle(k);
-                    held.push_back({t + .2f, k});
+                    held.push_back({t + down, k});
+                    when = -1;
+                    continue;
+                }
+                if (std::sscanf(name.c_str(), "move@%f,%f", &cx, &cy) == 2) { k.type = SDL_EVENT_MOUSE_MOTION; k.motion.x = cx; k.motion.y = cy; handle(k); when = -1; continue; }
+                if (std::sscanf(name.c_str(), "tap@%f,%f", &cx, &cy) == 2) { // a finger on the window
+                    k.type = SDL_EVENT_FINGER_DOWN; k.tfinger.fingerID = 7; k.tfinger.x = cx / a.w; k.tfinger.y = cy / a.h;
+                    handle(k);
+                    held.push_back({t + down, k});
                     when = -1;
                     continue;
                 }
@@ -604,19 +630,19 @@ int main(int argc, char** argv) {
                     if (b.size() > 1 && (b.back() == '+' || b.back() == '-')) { // an axis, such as lefttrigger+
                         const int axis = SDL_GetGamepadAxisFromString(b.substr(0, b.size() - 1).c_str());
                         SDL_SetJoystickVirtualAxis(vpad, axis, b.back() == '+' ? 32000 : -32000);
-                        pad_ups.push_back({t + .2f, -1 - axis});
-                    } else if (b == "stickright") { SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_LEFTX, 32000); pad_ups.push_back({t + .2f, -1 - SDL_GAMEPAD_AXIS_LEFTX}); }
+                        pad_ups.push_back({t + down, -1 - axis});
+                    } else if (b == "stickright") { SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_LEFTX, 32000); pad_ups.push_back({t + down, -1 - SDL_GAMEPAD_AXIS_LEFTX}); }
                     else {
                         const int id = SDL_GetGamepadButtonFromString(b.c_str());
                         SDL_SetJoystickVirtualButton(vpad, id, true);
-                        pad_ups.push_back({t + .2f, id});
+                        pad_ups.push_back({t + down, id});
                     }
                     when = -1;
                     continue;
                 }
                 if (std::sscanf(name.c_str(), "tap2@%f,%f", &cx, &cy) == 2) { // second display
                     second_fake_touch({0, 0, cx, cy});
-                    lifts.push_back({t + .2f, {2, 0, cx, cy}});
+                    lifts.push_back({t + down, {2, 0, cx, cy}});
                     when = -1;
                     continue;
                 }
@@ -626,7 +652,7 @@ int main(int argc, char** argv) {
                 k.key.down = true;
                 handle(k);
                 when = -1;
-                held.push_back({t + .2f, k});
+                held.push_back({t + down, k});
             }
             for (auto& [until, id] : pad_ups) if (until >= 0 && t >= until) {
                 if (id < 0) SDL_SetJoystickVirtualAxis(vpad, -1 - id, 0); else SDL_SetJoystickVirtualButton(vpad, id, false);
@@ -636,6 +662,7 @@ int main(int argc, char** argv) {
             for (auto& [until, k] : held) {
                 if (until < 0 || t < until) continue;
                 if (k.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { k.type = SDL_EVENT_MOUSE_BUTTON_UP; k.button.down = false; }
+                else if (k.type == SDL_EVENT_FINGER_DOWN) k.type = SDL_EVENT_FINGER_UP;
                 else { k.type = SDL_EVENT_KEY_UP; k.key.down = false; }
                 handle(k);
                 until = -1;
@@ -647,7 +674,7 @@ int main(int argc, char** argv) {
             const uint64_t t_jobs = SDL_GetTicksNS();
             if (a.stall && play && int(t / 2) != int((t - dt) / 2)) SDL_Delay(uint32_t(a.stall));
             SDL_GetRenderOutputSize(a.r, &iw, &ih);
-            const float scale = std::max(.5f, SDL_GetWindowDisplayScale(a.window));
+            const float scale = ui_scale > 0 ? ui_scale : std::max(.5f, SDL_GetWindowDisplayScale(a.window));
             SDL_Rect now_room{0, 0, iw, ih};
 #ifdef GW_IOS
             if (away) { SDL_Delay(16); continue; }
@@ -660,13 +687,15 @@ int main(int argc, char** argv) {
             a.w = float(room.w); a.h = float(room.h);
             a.s = scale;
             a.poll_second();
+            if (!play && !splash) a.updates_tick();
             const bool news = play ? play->tick(dt) : lib.tick(dt), last_picture = !snap.empty() && t > after;
             idle = !news && !splash && !last_picture && !a.stall && a.redraws <= 0;
             if (a.redraws > 0) a.redraws--;
             if (a.timing && t >= counted + 10) { SDL_Log("drew %d pictures in %.0f s", drawn - shown, t - counted); shown = drawn; counted = t; }
             if (idle && !check_idle) { if (hidden) SDL_Delay(16); continue; }
             drawn += !idle;
-            SDL_SetRenderDrawColor(a.r, theme.back.r, theme.back.g, theme.back.b, 255);
+            const Color around = play ? play->surround() : theme.back;
+            SDL_SetRenderDrawColor(a.r, around.r, around.g, around.b, 255);
             SDL_RenderClear(a.r);
             if (play) play->frame(); else { a.with_panel([&] { lib.frame(dt); }); lib.second_frame(); } // already loads pictures behind the start screen
             if (splash && !splash->frame(a, dt)) splash.reset();
@@ -710,6 +739,7 @@ int main(int argc, char** argv) {
         if (vpad) SDL_CloseJoystick(vpad);
     }
     a.stop = true;
+    a.updates_stop();
     a.importer.reset();
     a.worker.reset();
     a.loader.reset();

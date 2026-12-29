@@ -92,11 +92,17 @@ MAME ROM zip + artwork zip
 | Mode | Behaviour |
 |---|---|
 | Single screen | Whole unit, LCD only, or both LCDs stacked / side by side |
-| Dual screen | Top LCD on the upper panel, bottom LCD and touch buttons on the lower |
-| Single-LCD game on a dual device | LCD on one panel, unit controls on the other |
+| Dual screen | Upper half on the upper panel, lower half on the lower, same real size, meeting at the hinge |
+| Single-LCD game on a dual device | LCD or whole unit on one panel; button guide, touch buttons or nothing on the other |
 | Desktop | One window |
 
-**As built:** Options in a game chooses between the whole device and the screen only. Screen only uses the pack's own "Background Only" view (all 56 supplied packs have one) and otherwise cuts the LCDs out of the device. On two displays, Options can also turn the second one off, move the buttons to the other display, and choose what the other display shows.
+**As built, layouts (0.0.2):** `app/menu.cpp` holds the layouts, the menu and the button guide; `app/play.cpp` draws them. There are four kinds of layout: one-LCD and two-LCD games, each on two displays and on one. Every kind has a standard, and every game can differ from it. The menu and the button for the next layout share one list (`all_layouts()`). The same LCD is shown twice only in "LCD + whole device": the LCD large, and the unit with its own buttons on the other display. The two come from different pictures, so a second `GameView` holds those of the unit and borrows the LCD textures of the first.
+
+- *Two LCDs above each other, two displays:* the upper half stands on the lower edge of the upper display, the lower half hangs from the upper edge of the lower one, both centred. The scale comes from the real dots per inch (`app/displays.h`): those of the AYN Thor are listed (6.0 and 3.92 inches); otherwise Android's `xdpi` and `ydpi` are used, unless they differ from each other by more than 10 % or from the drawing density by more than a factor of two, in which case the density is used. The user can correct the lower half by 1 % at a time.
+- *Side by side:* both LCDs stay on the game display. Displays above each other would tear the picture apart where the characters cross.
+- *Swap* is remembered separately for one-LCD and two-LCD games, since swapping the halves of a fold-out unit only makes sense when the app runs on the lower display.
+
+**As built, LCD only:** the pack's own "Background Only" view is used (all supplied packs have one), or the device view if there is none. `GameView::measure()` draws it once with blank LCDs and finds the frame: the dark (or, on the see-through units, white) margin along each side. The LCD is cut out just inside it, with corners as round as the frame's. Units without a frame in their picture are shown whole. This works from the pictures, so it also fits imported artwork.
 
 **As built, drawing:** the window is drawn only when something may have changed: for a few frames after any input, for a second after returning, and when `tick()` of the current screen reports a changed LCD, a message that ends or a countdown. Otherwise the loop waits for events and looks at the LCD every 8 ms. `--check-idle` draws anyway and fails if a picture that would have been left out differs.
 
@@ -153,3 +159,9 @@ Android comes before Windows and Linux because the second display is the largest
 
 - MAME-format ROM zips from units you own (start with `gnw_ball`, `gnw_dkjr`, `gnw_dkong`), plus matching artwork zips.
 - A try on the target device, the AYN Thor.
+
+## Updates (0.0.2)
+
+`version.txt` holds the version of every edition. `app/update.cpp` compares versions, reads GitHub's list of releases (`/releases/latest` leaves out prereleases) and checks a download; `app/updates.cpp` decides when to ask and what to say. The one GET is `NSURLSession` on Apple systems, WinHTTP on Windows, `HttpURLConnection` on Android and libcurl on Linux, loaded only when it is needed and present. Requests carry the User-Agent `Crystal32` and nothing else about the user. Only https is followed. The APK's address must lie in this project's release of that version, and its size and SHA-256 must be those GitHub gives; otherwise the file is deleted and the release page offered.
+
+`gw-update-test` runs this against `tests/update_server.py`, a server on the same computer. Only that program is built with `GW_UPDATE_TEST`, which is what lets it ask somewhere else and without https.

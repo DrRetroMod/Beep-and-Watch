@@ -29,6 +29,7 @@ public:
 
     void fill(SDL_FRect b, Color c);
     void round(SDL_FRect b, float radius, Color c);
+    void corners(SDL_FRect b, float radius, Color c); // covers what lies outside round corners of b
     void outline(SDL_FRect b, float radius, float width, Color line, Color inside);
     void line(float x0, float y0, float x1, float y1, float width, Color c);
 

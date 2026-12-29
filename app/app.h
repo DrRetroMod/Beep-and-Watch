@@ -5,6 +5,7 @@
 #include "import.h"
 #include "runner.h"
 #include "second.h"
+#include "update.h"
 #include <cstdio>
 #include <atomic>
 #include <condition_variable>
@@ -49,12 +50,16 @@ private:
     std::thread t_;
 };
 
+struct UpdateLink;
+constexpr const char* kVersion = GW_VERSION; // version.txt
+
 struct App {
     SDL_Window* window = nullptr;
     SDL_Renderer* r = nullptr;
     std::unique_ptr<Gfx> g;
     float s = 1;                   // pixels per UI point
-    float w = 0, h = 0;            // window size in pixels
+    float w = 0, h = 0;            // size in pixels of what is drawn on: the window, or the second display while that is drawn
+    float window_w = 0, window_h = 0, window_s = 1;
     std::string pref;
     bool timing = false;           // --timing: report load times, slow frames and the state of the sound
     int stall = 0;                 // --stall: hold up drawing for this many ms every 2 s, to test the sound
@@ -76,18 +81,46 @@ struct App {
 #else
     bool show_keys = true;
 #endif
-    bool swap = false;             // dual screen: exchange the two displays
+    bool guide[2];                 // a row with the names of the buttons, with one display and with two
+    bool black = true;             // black around the game; otherwise the colour of the app
+    // What is shown where. There are four kinds: games with one screen and with two, each on two displays (0, 1) and on one (2, 3).
+    enum class Beside : uint8_t { Guide, Buttons, Nothing, Device }; // Device: only with the LCD alone on the first
+    struct Layout {
+        bool device = true;        // the whole unit, or just its LCDs
+        bool fill = false;         // two halves: each as large as its display allows, not the same size
+        Beside beside = Beside::Guide; // one-screen games: what the other display shows
+        bool operator==(const Layout& o) const { return device == o.device && fill == o.fill && beside == o.beside; }
+    };
+    Layout usual[4];
+    std::map<std::string, Layout> layouts; // "GAME/KIND", for games that differ
+    std::set<std::string> noted;   // ROM files whose oddity the user has been told about
+    float match = 1;               // correction for the size of the lower half
+    bool swap[2] = {false, false}; // dual screen: exchange the two displays, for one-screen and for two-screen games
+    bool swapped(int kind) const { return kind < 2 && swap[kind]; }
     bool one_screen = false;       // dual screen: leave the second one dark
     int starts = 0;                // how often a game was started; the hint how to do it goes after a few
-    bool screen_only = false;      // the LCDs alone, without the pictures of the device
     Controls controls;
     void save_controls() const { controls.save(pref + "controls.txt"); }
     bool started = false;
     SDL_JoystickID last_pad = 0;   // the controller used last; 0 after a key
     SDL_Gamepad* pad() const { return last_pad ? SDL_GetGamepadFromID(last_pad) : nullptr; }
-    bool close_up = false;         // dual screen: only the LCD on the upper display
     std::map<std::string, std::string> views; // per game
     std::string last_game;
+
+    // New versions (updates.cpp)
+    bool update_auto = true;       // look for one once a day
+    int64_t update_last = 0;       // when that was, in seconds since 1970
+    std::string update_skip;       // the user does not want this one
+    bool update_busy = false, update_tried = false, update_waiting = false;
+    update::Release update_found;
+    std::shared_ptr<UpdateLink> update_link; // null: never look (tests, command line)
+    std::function<void()> save_game; // set while a game is open
+    void updates_start();
+    void updates_stop();
+    void updates_tick();
+    void check_updates(bool asked);
+    void update_panel(bool own_accord);
+    void update_download();
     void load_settings();
     void save_settings();
 
@@ -198,46 +231,106 @@ public:
     bool tick(float dt);           // time passes; returns whether there is something new to draw
     void frame();
     void save_state();
+    Color surround() const { return a_.black ? Color{0, 0, 0} : theme.back; }
 private:
+    // input
     void set(int input, int source, bool down);
     void release_all();
     bool source(Device d, int src, int player, bool down);
     void pad(SDL_JoystickID id, int src, bool down);
+    void pointer(int id, float x, float y, bool down);
     void rest();                   // pause or go on
-    void options(int sel = 0);
-    void show_screen_only(bool on);
-    void sharpen();
+    bool paused() const { return menu_.open || edit_.open || bool(a_.panel); }
+
+    // layouts (menu.cpp)
+    int kind() const;              // see App::usual
+    std::string layout_key() const { return std::string(game_.info->id) + "/" + std::to_string(kind()); }
+    App::Layout layout() const;
+    void set_layout(const App::Layout& l); // for this game
+    std::vector<App::Layout> all_layouts() const; // in the order of the menu and of the button for the next one
+    int layout_index() const;
+    void next_layout();
+    void swap_screens();
+    std::string layout_name(const App::Layout& l) const;
+    std::string layout_name() const { return layout_name(layout()); }
+    bool unit_below() const { return kind() == 0 && layout().beside == App::Beside::Device; } // the LCD large, the whole unit on the other display
+    void layout_sign(const App::Layout& l, SDL_FRect area, Color ink);
+    void changed();                // something shown is different now
+    void note(const std::string& text, float seconds = 1.6f);
+
+    // the menu (menu.cpp)
+    enum class Page { Main, Layout, Settings };
+    struct Row { std::string text, value; std::function<void(int)> act; bool steps = false; int layout = -1; }; // act(+1 or -1); steps: has - and +
+    struct { bool open = false, shut = false, reveal = false; Page page = Page::Main; int sel = 0; float scroll = 0, drag = -1; std::string note; } menu_;
+    std::vector<Row> menu_rows();
+    void menu_open(bool held = false);
+    void menu_close();
+    void menu_go(Page p, int sel = 0);
+    void menu_back();
+    void menu_move(int by);
+    void menu_act(int row, int way);
+    bool menu_event(const SDL_Event& e);
+    void menu_frame();
+    void pause_sign(SDL_FRect area);
+    void menu_button(float alpha);
+    SDL_FRect menu_box() const { return {10 * a_.s, 10 * a_.s, 40 * a_.s, 36 * a_.s}; }
+
+    // the names of the buttons (menu.cpp)
+    struct Hint { std::string key, text; };
+    std::vector<Hint> hints() const;
+    struct Guide { std::vector<std::vector<Hint>> rows; float size = 0, height = 0; };
+    Guide guide(float width, float scale, float height) const; // with a display to itself
+    Guide guide_under(float width, float scale, float height, float free) const; // under a picture; free: what that leaves anyway
+    Guide guide_rows(const std::vector<Hint>& items, float size, float width, int most) const; // size 0: does not fit
+    float names_dpi() const;       // of the display with the names or the buttons to touch; 0: not known
+    float points(float pt, float least) const { return std::max(least, names_dpi() * pt / 72); }
+    void draw_guide(const Guide& g, SDL_FRect area);
+    bool guide_shown() const;
+
+    // pictures
     std::string view_key() const;  // what the chosen view is kept under
     std::string saved_view() const;
-    void screens(SDL_FRect area);
-    gw::RectF lcd_half(int i) const;
+    void dress();                  // after new pictures
+    void change_view();
+    void reload_art(const std::string& path);
+    int quality() const;
+    void whole(SDL_FRect area);    // the unit, or both or its only LCD, as large as they fit
+    void half(int i);              // one half of a unit on this display
+    void game_display();           // what the first display shows of the game,
+    void other_display();          // the second one,
+    void only_display();           // and the only one
+    bool touch_needed(bool on_unit) const;
+    void touch_buttons(SDL_FRect left, SDL_FRect right, SDL_FRect below);
+    void touch_buttons(SDL_FRect area);
+    void note_box();
+
     struct { bool open = false, only_this = false, reveal = false; int sel = 0, cols = 1; float waiting = 0, scroll = 0, drag = -1; std::string note; } edit_; // the screen for changing the controls
     std::vector<int> edit_rows() const;
     void edit_pick(int i);
     void edit_press(Device d, int src, SDL_JoystickID id);
     void edit_close();
     void edit_frame();
-    void start_hint(SDL_FRect area);
-    bool started_ = false;
-    void pointer(int id, float x, float y, bool down);
-    void change_view();
-    void reload_art(const std::string& path);
-    void toolbar();
-    void upper(SDL_FRect area);    // dual screen: the display without buttons
-    void lower(SDL_FRect area);
-    int quality() const;
-    void controls(SDL_FRect area, bool large = false);
+
     App& a_;
     struct { const gw::GameInfo* info; std::string rom, art; } game_; // a copy: the library may be rescanned meanwhile
     std::unique_ptr<GameView> v_;
-    std::string error_, note_;
+    std::unique_ptr<GameView> unit_;            // the whole unit, when v_ is the LCD alone and both are shown
+    bool unit_busy_ = false;
+    void load_unit();
+    std::string error_, note_, rom_note_;
     float note_time_ = 0;
     std::unique_ptr<Runner> run_;               // the machine and its sound
     std::map<int, std::set<int>> held_;         // input -> who is holding it
     std::map<int, int> touches_;                // pointer -> input
     std::vector<std::pair<SDL_FRect, int>> chips_;
+    int chips_on_ = 0, unit_on_ = 0;            // which display (0: the game's, 1: the other) has the touch buttons and the unit's own
     std::set<std::pair<SDL_JoystickID, int>> axes_; // sticks and triggers that are pushed
+    struct { int id = -1; float x = 0, y = 0, time = 0; } hold_; // a finger resting beside the buttons
+    float layout_held_ = -1;                    // how long the button for the next layout has been down
+    float mouse_ = 0;                           // the menu button stays for this long after the mouse moved
     int loaded_quality_ = 0;
+    bool shown_device_ = true;                  // the pictures loaded now are those of the unit
+    bool started_ = false;
     bool away_ = false, resting_ = false;
     std::string second_shown_;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);

@@ -2,6 +2,8 @@
 #include "platform_android.h"
 #include "app.h"
 #include "second.h"
+#include <cstdio>
+#include <fstream>
 
 namespace ui {
 namespace {
@@ -61,11 +63,51 @@ void android_pick_art() {
     e->CallStaticVoidMethod(g_cls, e->GetStaticMethodID(g_cls, "pickArt", "()V"));
     failed(e);
 }
+void android_install(const std::string& apk) {
+    JNIEnv* e = env();
+    jstring f = e->NewStringUTF(apk.c_str());
+    e->CallStaticVoidMethod(g_cls, e->GetStaticMethodID(g_cls, "install", "(Ljava/lang/String;)V"), f);
+    e->DeleteLocalRef(f);
+    failed(e);
+}
+
+static const std::function<bool(int64_t)>* g_progress = nullptr; // one request at a time
+update::Reply android_get(const std::string& url, const std::string& file, int64_t limit, const std::function<bool(int64_t)>& progress) {
+    static std::mutex one;
+    std::lock_guard<std::mutex> l(one);
+    update::Reply r;
+    std::string to = file;
+    { std::lock_guard<std::mutex> a(g_m); if (to.empty() && g_app) to = g_app->pref + "answer.tmp"; }
+    if (to.empty()) { r.error = "closing"; return r; }
+    g_progress = progress ? &progress : nullptr;
+    JNIEnv* e = env();
+    jstring u = e->NewStringUTF(url.c_str()), f = e->NewStringUTF(to.c_str());
+    const jint status = e->CallStaticIntMethod(g_cls, e->GetStaticMethodID(g_cls, "fetch", "(Ljava/lang/String;Ljava/lang/String;J)I"), u, f, jlong(limit));
+    e->DeleteLocalRef(u);
+    e->DeleteLocalRef(f);
+    const bool threw = failed(e);
+    g_progress = nullptr;
+    if (threw || status <= 0) r.error = !threw && status == -2 ? "stopped" : "no connection"; else r.status = status;
+    if (file.empty()) {
+        if (r.status) { std::ifstream in(to, std::ios::binary); r.body.assign(std::istreambuf_iterator<char>(in), {}); }
+        std::remove(to.c_str());
+    }
+    return r;
+}
 } // namespace ui
 
 extern "C" {
+JNIEXPORT jboolean JNICALL Java_app_crystal32_GwActivity_nativeProgress(JNIEnv*, jclass, jlong got) { return !ui::g_progress || (*ui::g_progress)(got); }
+JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeInstallFailed(JNIEnv* e, jclass, jstring why) {
+    const std::string w = ui::str(e, why);
+    std::lock_guard<std::mutex> l(ui::g_m);
+    if (auto* a = ui::g_app) a->finish([a, w] { a->open_panel({"The update was not installed", {w}, {{"Close", [] {}}}, 0}); });
+}
 JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeInit(JNIEnv* e, jclass c) { if (!ui::g_cls) ui::g_cls = static_cast<jclass>(e->NewGlobalRef(c)); }
 JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeSecond(JNIEnv* e, jclass, jobject surface, jfloat density) { ui::second_surface(e, surface, density); }
+JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeSizes(JNIEnv* e, jclass, jint w0, jint h0, jfloat x0, jfloat y0, jfloat s0, jint w1, jint h1, jfloat x1, jfloat y1, jfloat s1, jstring model) {
+    ui::second_sizes({w0, h0, x0, y0, s0}, {w1, h1, x1, y1, s1}, ui::str(e, model));
+}
 JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeTouch(JNIEnv*, jclass, jint phase, jint id, jfloat x, jfloat y) { ui::second_fake_touch({phase, id, x, y}); }
 JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeFolder(JNIEnv* e, jclass, jstring uri) {
     const std::string u = ui::str(e, uri);

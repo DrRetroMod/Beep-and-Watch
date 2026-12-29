@@ -37,7 +37,13 @@ void second_present(const uint8_t* rgba, int w, int h, int pitch) {
 #endif
 }
 
-void second_fake(int w, int h, float scale) { std::lock_guard<std::mutex> l(g_m); g_info = {w, h, scale, g_info.generation + 1}; }
+void second_sizes(const DisplayInfo& own, const DisplayInfo& other, const std::string& model) {
+    std::lock_guard<std::mutex> l(g_m);
+    g_info.main_dpi = real_dpi(own, model);
+    g_info.dpi = real_dpi(other, model);
+    g_info.generation++;
+}
+void second_fake(int w, int h, float scale) { std::lock_guard<std::mutex> l(g_m); g_info.w = w; g_info.h = h; g_info.scale = scale; g_info.generation++; }
 void second_fake_touch(Touch t) { std::lock_guard<std::mutex> l(g_m); g_touches.push_back(t); }
 bool second_fake_save(const std::string& png) {
     std::lock_guard<std::mutex> l(g_m);
@@ -49,11 +55,13 @@ void second_surface(JNIEnv* env, jobject surface, float density) {
     std::lock_guard<std::mutex> l(g_m);
     if (g_win) { ANativeWindow_release(g_win); g_win = nullptr; }
     g_touches.clear();
-    g_info = {0, 0, 1, g_info.generation + 1};
+    g_info.w = g_info.h = 0;
+    g_info.scale = 1;
+    g_info.generation++;
     if (!surface || !(g_win = ANativeWindow_fromSurface(env, surface))) return;
     const int w = ANativeWindow_getWidth(g_win), h = ANativeWindow_getHeight(g_win);
     ANativeWindow_setBuffersGeometry(g_win, w, h, WINDOW_FORMAT_RGBA_8888);
-    g_info = {w, h, density, g_info.generation};
+    g_info.w = w; g_info.h = h; g_info.scale = density;
 }
 #endif
 } // namespace ui

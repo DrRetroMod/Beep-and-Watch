@@ -36,7 +36,10 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
 
     static native void nativeInit();
     static native void nativeSecond(Surface surface, float density);
+    static native void nativeSizes(int w0, int h0, float x0, float y0, float s0, int w1, int h1, float x1, float y1, float s1, String model);
     static native void nativeTouch(int phase, int id, float x, float y);
+    static native boolean nativeProgress(long got);
+    static native void nativeInstallFailed(String why);
     static native void nativeFolder(String uri);
     static native void nativeArt(String[] namesAndUris);
 
@@ -95,11 +98,21 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
             try {
                 second = new Second(want);
                 second.show();
+                sizes(want);
             } catch (WindowManager.InvalidDisplayException e) {
                 Log.w(TAG, "second display went away", e);
                 second = null;
             }
         }
+    }
+
+    /** Both displays in full, as they report themselves. */
+    private void sizes(Display other) {
+        android.util.DisplayMetrics a = new android.util.DisplayMetrics(), b = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(a);
+        other.getRealMetrics(b);
+        nativeSizes(a.widthPixels, a.heightPixels, a.xdpi, a.ydpi, a.density, b.widthPixels, b.heightPixels, b.xdpi, b.ydpi, b.density,
+                android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " " + android.os.Build.DEVICE);
     }
 
     private class Second extends Presentation implements SurfaceHolder.Callback {
@@ -154,6 +167,93 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
         public boolean dispatchGenericMotionEvent(MotionEvent e) {
             if (SDLControllerManager.isDeviceSDLJoystick(e.getDeviceId())) return SDLControllerManager.handleJoystickMotionEvent(e);
             return super.dispatchGenericMotionEvent(e);
+        }
+    }
+
+    // --- new versions ---
+
+    /** One GET into a file. Returns the status, 0 when it failed, -2 when it was stopped. */
+    static int fetch(String address, String file, long limit) {
+        java.net.HttpURLConnection c = null;
+        try {
+            java.net.URL u = new java.net.URL(address);
+            for (int hop = 0; hop < 6; hop++) {
+                if (!"https".equals(u.getProtocol())) return 0;
+                c = (java.net.HttpURLConnection) u.openConnection();
+                c.setInstanceFollowRedirects(false); // so that every step is checked
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(15000);
+                c.setUseCaches(false);
+                c.setRequestProperty("User-Agent", "Crystal32"); // the usual one names the device
+                c.setRequestProperty("Accept-Encoding", "identity");
+                int status = c.getResponseCode();
+                String to = c.getHeaderField("Location");
+                if (status >= 300 && status < 400 && to != null) { c.disconnect(); u = new java.net.URL(u, to); continue; }
+                if (status != 200) return status;
+                long got = 0;
+                try (java.io.InputStream in = c.getInputStream(); java.io.OutputStream out = new java.io.FileOutputStream(file)) {
+                    byte[] part = new byte[1 << 16];
+                    for (int n; (n = in.read(part)) > 0; ) {
+                        got += n;
+                        if (got > limit) return 0;
+                        out.write(part, 0, n);
+                        if (!nativeProgress(got)) return -2;
+                    }
+                }
+                long said = c.getContentLengthLong();
+                return said >= 0 && said != got ? 0 : 200;
+            }
+        } catch (java.io.IOException e) {
+            Log.i(TAG, "no answer: " + e);
+        } finally { if (c != null) c.disconnect(); }
+        return 0;
+    }
+
+    /** Hands a checked APK to Android's installer, which asks the user before anything happens. */
+    static void install(String file) {
+        final GwActivity a = self;
+        if (a == null) return;
+        new Thread(() -> {
+            java.io.File apk = new java.io.File(file);
+            try {
+                android.content.pm.PackageInstaller all = a.getPackageManager().getPackageInstaller();
+                android.content.pm.PackageInstaller.SessionParams p = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                p.setAppPackageName(a.getPackageName()); // it can only replace this app
+                p.setSize(apk.length());
+                int id = all.createSession(p);
+                try (android.content.pm.PackageInstaller.Session s = all.openSession(id)) {
+                    try (java.io.InputStream in = new java.io.FileInputStream(apk); java.io.OutputStream out = s.openWrite("app", 0, apk.length())) {
+                        byte[] part = new byte[1 << 16];
+                        for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
+                        s.fsync(out);
+                    }
+                    Intent back = new Intent(a, InstallResult.class);
+                    int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0); // the system adds its answer
+                    s.commit(android.app.PendingIntent.getBroadcast(a, id, back, flags).getIntentSender());
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "cannot install", e);
+                nativeInstallFailed("Android could not open the downloaded file.");
+            } finally { apk.delete(); }
+        }).start();
+    }
+
+    /** The installer's answers. Not open to other apps (see the manifest), as it opens what it is given. */
+    public static class InstallResult extends android.content.BroadcastReceiver {
+        @Override public void onReceive(android.content.Context c, Intent i) { installResult(i); }
+    }
+
+    private static void installResult(Intent i) {
+        final GwActivity a = self;
+        if (a == null) return;
+        int status = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE);
+        if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            try { if (ask != null) a.startActivity(ask); } catch (Exception e) { nativeInstallFailed("Android's installer could not be opened."); }
+        } else if (status != android.content.pm.PackageInstaller.STATUS_SUCCESS && status != android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED) {
+            String why = i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
+            nativeInstallFailed(status == android.content.pm.PackageInstaller.STATUS_FAILURE_CONFLICT ? "It is signed differently from the version you have. Install it from its page after removing this one."
+                    : why == null ? "Android refused it." : why);
         }
     }
 

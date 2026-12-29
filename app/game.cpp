@@ -54,7 +54,7 @@ std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& ro
     if (!zip) { d->error = "The ROM zip could not be opened"; return d; }
     auto rs = gw::load_romset(g, *zip, d->error);
     if (!rs) { d->error = "ROM zip has a problem: " + d->error; return d; }
-    d->warning = rs->warning;
+    d->rom_note = rs->warning;
     d->machine = std::make_unique<gw::Machine>(g);
     if (!d->machine->load(rs->rom, rs->melody)) { d->error = "The program ROM has the wrong size"; return d; }
     for (int i = 0; i < g.screen_count; i++) {
@@ -68,7 +68,7 @@ std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& ro
 }
 
 void GameView::upload(SDL_Renderer* r) {
-    tex_.clear();
+    if (!data->images.empty()) tex_.clear(); // otherwise they are here already
     for (auto& [name, img] : data->images) {
         Tex t{Texture(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, img.w, img.h)), img.full_w, img.full_h, img.x, img.y, img.w, img.h};
         if (!t.t) continue;
@@ -129,13 +129,151 @@ gw::RectF GameView::lcd_bounds(int screen) const {
     return x1 > x0 ? gw::RectF{x0, y0, x1 - x0, y1 - y0} : bounds();
 }
 
+void GameView::measure(SDL_Renderer* r) {
+    openings_.clear();
+    const auto view = bounds();
+    const int n = data->info->screen_count;
+    for (int i = 0; i < n; i++) {
+        // Where to look: around this LCD, only where there are pictures, and not beyond the middle between it and the other one
+        const auto b = lcd_bounds(i);
+        const bool even = is_screen_view(data->views[data->view]); // the pictures of these views end with the frame, and two meet in the middle
+        gw::RectF p = b;
+        float px0 = 1e9f, py0 = 1e9f, px1 = -1e9f, py1 = -1e9f;
+        for (auto& it : data->views[data->view].items) if (!it.image.empty()) {
+            px0 = std::min(px0, it.bounds.x); py0 = std::min(py0, it.bounds.y);
+            px1 = std::max(px1, it.bounds.x + it.bounds.w); py1 = std::max(py1, it.bounds.y + it.bounds.h);
+        }
+        if (px1 > px0) p = {px0, py0, px1 - px0, py1 - py0};
+        const auto both = [](gw::RectF a, gw::RectF b) {
+            const float x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+            return gw::RectF{x, y, std::min(a.x + a.w, b.x + b.w) - x, std::min(a.y + a.h, b.y + b.h) - y};
+        };
+        const auto seen_lcd = both(b, view);
+        const bool cuts = n == 1 && seen_lcd.w * seen_lcd.h < b.w * b.h * .85f; // a view that leaves parts of the LCD out
+        const auto look = even ? cuts ? both(p, b) : both(p, view) : both(p, b);
+        float x0 = look.x, y0 = look.y, x1 = look.x + look.w, y1 = look.y + look.h;
+        for (int o = 0; o < n; o++) if (o != i) {
+            const auto c = lcd_bounds(o);
+            if (data->info->layout == gw::Layout::Vertical) {
+                const float mid = even ? view.y + view.h / 2 : o > i ? (b.y + b.h + c.y) / 2 : (c.y + c.h + b.y) / 2;
+                if (o > i) y1 = std::min(y1, mid); else y0 = std::max(y0, mid);
+            } else {
+                const float mid = even ? view.x + view.w / 2 : o > i ? (b.x + b.w + c.x) / 2 : (c.x + c.w + b.x) / 2;
+                if (o > i) x1 = std::min(x1, mid); else x0 = std::max(x0, mid);
+            }
+        }
+        const gw::RectF all{x0, y0, x1 - x0, y1 - y0};
+        openings_.push_back({both(all, b), 0, {}});
+        if (all.w < 1 || all.h < 1) { openings_.back().box = b; continue; }
+        const float k = 1000 / std::max(all.w, all.h);
+        const int w = std::max(8, int(std::lround(all.w * k))), h = std::max(8, int(std::lround(all.h * k)));
+        Texture target(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h));
+        if (!target) continue;
+        SDL_SetRenderTarget(r, target.get());
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+        SDL_RenderClear(r);
+        const Color rim = edge;
+        edge.a = 0;
+        blank_ = true;
+        draw(r, {0, 0, float(w), float(h)}, &all, false);
+        blank_ = false;
+        edge = rim;
+        SDL_Surface* raw = SDL_RenderReadPixels(r, nullptr);
+        SDL_SetRenderTarget(r, nullptr);
+        SDL_Surface* px = raw ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : nullptr;
+        SDL_DestroySurface(raw);
+        if (!px) continue;
+        const auto at = [&](int x, int y) { return static_cast<const uint8_t*>(px->pixels) + y * px->pitch + x * 4; };
+        // The frames are much darker than the glass. Only the see-through units have a white one.
+        bool white = true;
+        for (int q = 1; q < 8; q++) for (const uint8_t* c : {at(1, h * q / 8), at(w - 2, h * q / 8)}) white &= std::min({c[0], c[1], c[2]}) > 226;
+        const auto dark = [&](int x, int y) { const uint8_t* c = at(x, y); return white ? std::min({c[0], c[1], c[2]}) > 226 : std::max({c[0], c[1], c[2]}) < 48; };
+        // How far the frame reaches in from each side: where the lines across it first meet something light. Dark parts of the
+        // printed background make some lines longer and the round corners as well, so the shorter lines tell.
+        const auto reach = [&](bool across, bool far) {
+            const int lines = across ? h : w, deep = across ? w : h;
+            std::vector<int> d;
+            for (int l = lines / 6; l < lines * 5 / 6; l++) {
+                int i = 0;
+                if (white) while (i < deep / 50 && !(across ? dark(far ? deep - 1 - i : i, l) : dark(l, far ? deep - 1 - i : i))) i++; // the very edge of the picture
+                if (white && i == deep / 50) i = 0;
+                while (i < deep / 5 && (across ? dark(far ? deep - 1 - i : i, l) : dark(l, far ? deep - 1 - i : i))) i++;
+                d.push_back(i);
+            }
+            std::sort(d.begin(), d.end());
+            return d[d.size() / 4] < deep / 5 ? d[d.size() / 4] : 0;
+        };
+        int l = reach(true, false), t = reach(false, false), rr = reach(true, true), bb = reach(false, true);
+        if (even && n == 1 && l && rr && std::max(l, rr) * 2 > std::min(l, rr) * 3) l = rr = std::min(l, rr); // a black drawing all along one side is not the frame
+        // Bright drawings on black have no frame of their own
+        int black = 0, seen = 0;
+        for (int y = h / 6; y < h * 5 / 6; y += 5) for (int x = w / 6; x < w * 5 / 6; x += 5) { seen++; black += dark(x, y); }
+        if (black * 2 < seen) {
+            const auto cut = [](int v) { return v ? v + 3 : 0; }; // the edge itself is a little soft
+            const int X0 = cut(l), Y0 = cut(t), X1 = w - cut(rr), Y1 = h - cut(bb);
+            // How round the corners are: along the diagonal from each; a dark drawing in one of them does not count
+            std::vector<int> c;
+            for (int q = 0; q < 4; q++) {
+                int i = 0;
+                while (i < h / 6 && dark(q & 1 ? X1 - 1 - i : X0 + i, q & 2 ? Y1 - 1 - i : Y0 + i)) i++;
+                c.push_back(i);
+            }
+            std::sort(c.begin(), c.end());
+            const float round = c[1] && l && t && rr && bb ? c[white ? 2 : 1] / .293f + (white ? 9 : 4) : 0;
+            openings_.back() = {{all.x + X0 / k, all.y + Y0 / k, (X1 - X0) / k, (Y1 - Y0) / k}, std::min(round, (X1 - X0) * (white ? .07f : .019f)) / k, {}};
+            // A frame that is wider further down on both sides alike (Ball)
+            std::vector<int> in(size_t(Y1 - Y0));
+            for (int y = Y0; y < Y1; y++) {
+                int a = 0, z = 0;
+                while (a < w / 8 && dark(X0 + a, y)) a++;
+                while (z < w / 8 && dark(X1 - 1 - z, y)) z++;
+                if (a > 1 && z > 1 && std::abs(a - z) <= 4 + std::max(a, z) / 8 && std::max(a, z) < w / 8) in[size_t(y - Y0)] = std::max(a, z) + 2;
+            }
+            int run = 0, longest = 0;
+            for (int v : in) { run = v > w / 50 ? run + 1 : 0; longest = std::max(longest, run); }
+            if (longest > h / 4) for (int v : in) openings_.back().sides.push_back(v / k);
+        }
+        SDL_DestroySurface(px);
+    }
+}
+
+void GameView::draw_part(SDL_Renderer* r, SDL_FRect box, const gw::RectF& region, bool buttons) {
+    exact_ = true;
+    draw(r, box, &region, buttons);
+    exact_ = false;
+}
+
+void GameView::draw_lcd(Gfx& g, int screen, SDL_FRect box, Color around) {
+    const auto& o = openings_[size_t(screen)];
+    const Color rim = edge;
+    edge.a = 0;
+    draw_part(g.sdl(), box, o.box, false);
+    edge = rim;
+    const float k = box.w / o.box.w;
+    if (o.radius > 0) g.corners(box, o.radius * k, around);
+    if (!o.sides.empty()) {
+        const float step = box.h / o.sides.size();
+        for (size_t a = 0; a < o.sides.size();) { // rows alike in one piece
+            size_t z = a + 1;
+            while (z < o.sides.size() && o.sides[z] == o.sides[a]) z++;
+            if (const float in = o.sides[a] * k; in > 0) {
+                const float y = std::round(box.y + a * step), h = std::round(box.y + z * step) - y;
+                g.fill({box.x, y, in, h}, around);
+                g.fill({box.x + box.w - in, y, in + 1, h}, around);
+            }
+            a = z;
+        }
+    }
+}
+
 void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bool buttons) {
     const auto& v = data->views[data->view];
     const gw::RectF b = region ? *region : v.bounds;
-    const float k = std::min(area.w / b.w, area.h / b.h);
+    const float k = exact_ ? std::max(area.w / b.w, area.h / b.h) : std::min(area.w / b.w, area.h / b.h);
     const float ox = area.x + (area.w - b.w * k) / 2 - b.x * k;
     const float oy = area.y + (area.h - b.h * k) / 2 - b.y * k;
     SDL_Rect clip{int(std::floor(ox + b.x * k)), int(std::floor(oy + b.y * k)), int(std::ceil(b.w * k)) + 1, int(std::ceil(b.h * k)) + 1};
+    if (exact_) clip = {int(area.x), int(area.y), int(area.w), int(area.h)};
     if (edge.a && halo_.t) {
         // Only past the unit's own outside edges, not where a region cuts through it
         const auto& u = v.bounds;
@@ -161,7 +299,7 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
     for (auto& it : v.items) {
         SDL_FRect dst{ox + it.bounds.x * k, oy + it.bounds.y * k, it.bounds.w * k, it.bounds.h * k};
         SDL_Texture* t = nullptr;
-        if (it.screen >= 0) t = screens_[it.screen].get();
+        if (it.screen >= 0) t = from_->screens_[it.screen].get();
         else if (!it.image.empty()) {
             const auto f = tex_.find(it.image);
             if (f == tex_.end()) continue;
@@ -171,10 +309,11 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
             const int cx = it.flip_x ? x.fw - x.x - x.w : x.x, cy = it.flip_y ? x.fh - x.y - x.h : x.y;
             dst = {dst.x + dst.w * cx / x.fw, dst.y + dst.h * cy / x.fh, dst.w * x.w / x.fw, dst.h * x.h / x.fh};
         }
+        if (blank_ && it.screen >= 0) t = nullptr;
         if (it.port >= 0) {
             for (int i = 0; buttons && i < data->info->input_count; i++)
                 if (data->info->inputs[i].port == it.port && data->info->inputs[i].mask == it.mask) hits_.push_back({dst, i});
-            if (!shown_.pressed(it.port, it.mask)) continue;
+            if (!from_->shown_.pressed(it.port, it.mask)) continue;
         }
         const SDL_BlendMode mode = it.blend == gw::Blend::None ? SDL_BLENDMODE_NONE : it.blend == gw::Blend::Multiply ? SDL_BLENDMODE_MOD
                                  : it.blend == gw::Blend::Add ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND;
@@ -203,7 +342,7 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
                     const auto& in = data->info->inputs[i];
                     if (in.action != spot.act || has[i]) continue;
                     hits_.push_back({box, i});
-                    if (shown_.pressed(in.port, in.mask)) Gfx(r).round(box, std::min(box.w, box.h) * .4f, {0, 0, 0, 110});
+                    if (from_->shown_.pressed(in.port, in.mask)) Gfx(r).round(box, std::min(box.w, box.h) * .4f, {0, 0, 0, 110});
                 }
                 break;
             }

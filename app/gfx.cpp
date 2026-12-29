@@ -137,6 +137,36 @@ void Gfx::round(SDL_FRect b, float radius, Color c) {
     SDL_RenderGeometry(r_, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
 }
 
+void Gfx::corners(SDL_FRect b, float radius, Color c) {
+    radius = std::min({radius, b.w / 2, b.h / 2});
+    if (radius < 1) return;
+    const int n = std::max(6, int(radius / 2) + 3);
+    const SDL_FColor in = fc(c);
+    SDL_FColor out = in; out.a = 0;
+    std::vector<SDL_Vertex> v;
+    std::vector<int> idx;
+    for (int q = 0; q < 4; q++) {
+        const bool right = q == 0 || q == 3, low = q < 2;
+        const float cx = right ? b.x + b.w - radius : b.x + radius, cy = low ? b.y + b.h - radius : b.y + radius;
+        const int first = int(v.size());
+        v.push_back({{right ? b.x + b.w : b.x, low ? b.y + b.h : b.y}, in, {0, 0}});
+        for (int i = 0; i <= n; i++) { // from the corner to the arc, with a soft pixel on its inside
+            const float a = (q + float(i) / n) * 1.5707963f, dx = std::cos(a), dy = std::sin(a);
+            v.push_back({{cx + dx * (radius + .5f), cy + dy * (radius + .5f)}, in, {0, 0}});
+            v.push_back({{cx + dx * (radius - .5f), cy + dy * (radius - .5f)}, out, {0, 0}});
+        }
+        for (int i = 0; i < n; i++) {
+            const int p = first + 1 + i * 2;
+            for (int k : {first, p, p + 2, p, p + 1, p + 2, p + 2, p + 1, p + 3}) idx.push_back(k);
+        }
+    }
+    const SDL_Rect clip{int(b.x), int(b.y), int(std::ceil(b.w)), int(std::ceil(b.h))};
+    SDL_SetRenderClipRect(r_, &clip);
+    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(r_, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
+    SDL_SetRenderClipRect(r_, nullptr);
+}
+
 void Gfx::outline(SDL_FRect b, float radius, float width, Color line, Color inside) {
     round(b, radius, line);
     round({b.x + width, b.y + width, b.w - 2 * width, b.h - 2 * width}, radius - width, inside);

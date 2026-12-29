@@ -1,5 +1,6 @@
 #pragma once
 #ifdef __ANDROID__
+#include "update.h"
 #include <jni.h>
 #include <string>
 #include <utility>
@@ -10,6 +11,8 @@ void android_start(App& a);
 void android_stop();
 void android_pick_folder(bool artwork);
 void android_pick_art();
+void android_install(const std::string& apk); // hands it to the system, which asks the user
+update::Reply android_get(const std::string& url, const std::string& file, int64_t limit, const std::function<bool(int64_t)>& progress);
 void second_surface(JNIEnv* env, jobject surface, float density);
 } // namespace ui
 #endif
