@@ -19,6 +19,8 @@ android {
             }
         }
     }
+    // Signed with this computer's debug key until there is a key for the store; the same key keeps updates installable
+    buildTypes { release { signingConfig signingConfigs.debug } }
     // SDL's Java half comes from the same copy as its native half; they must match
     sourceSets.main.java.srcDirs += '../../third_party/SDL3/android-project/app/src/main/java'
     externalNativeBuild { cmake { path '../../CMakeLists.txt'; version '3.22.1' } }
