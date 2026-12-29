@@ -27,7 +27,7 @@ Crystal32 plays LCD handheld games of the 1980s the way the real units did. It e
 | Mac (Apple and Intel, macOS 11 or later) | Works |
 | Android 8 or later, one or two screens | Works on a virtual device with two screens; not yet tried on a real AYN Thor |
 | Windows 10 or later, Linux (64-bit Intel/AMD) | Builds and starts, checked on GitHub; no game has been played there yet |
-| iOS | Not started |
+| iPhone and iPad, iOS 15 or later | Works in the iPhone simulator; not yet tried on a real device |
 
 ## Getting started
 
@@ -114,6 +114,10 @@ cd android
 ```
 
 Copy `android/app/build/outputs/apk/debug/app-debug.apk` to the device and open it there, or use `adb install -r`.
+
+### iPhone and iPad
+
+Needs Xcode. `tools/make_ipa.sh` makes `build/Crystal32.ipa`. It has no developer signature, so it cannot be opened directly on a device: install it with a tool that signs it with your own Apple ID. Choose your games folder in the app, or put the zips into the Crystal32 folder in the Files app.
 
 ### Windows and Linux
 

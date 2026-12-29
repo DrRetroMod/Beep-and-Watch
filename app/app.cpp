@@ -1,5 +1,6 @@
 #include "app.h"
 #include "platform_android.h"
+#include "platform_ios.h"
 #include "../third_party/stb_image.h"
 #include "../third_party/stb_image_write.h"
 #include <algorithm>
@@ -151,7 +152,12 @@ App::Found App::scan(const std::vector<std::string>& folders) {
 void App::load_index() {
     std::ifstream f(fs::u8path(pref + "library.txt"));
     Found found;
-    for (std::string id, rom, art; std::getline(f, id) && std::getline(f, rom) && std::getline(f, art);) found[id] = {rom, art};
+    for (std::string id, rom, art; std::getline(f, id) && std::getline(f, rom) && std::getline(f, art);) {
+#ifdef GW_IOS
+        rom = ios_here(rom); art = ios_here(art);
+#endif
+        found[id] = {rom, art};
+    }
     set_games(found);
 }
 
@@ -546,6 +552,9 @@ void App::draw_second(const std::function<void()>& draw) {
 #ifdef __ANDROID__
 void open_folder_dialog(App&, bool artwork) { android_pick_folder(artwork); }
 void open_art_dialog(App&) { android_pick_art(); }
+#elif defined(GW_IOS)
+void open_folder_dialog(App& a, bool artwork) { ios_pick_folder(a, artwork); }
+void open_art_dialog(App& a) { ios_pick_art(a); }
 #else
 static void SDLCALL folder_chosen(void* user, const char* const* list, int) {
     auto* a = static_cast<App*>(user);

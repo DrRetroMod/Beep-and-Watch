@@ -100,6 +100,8 @@ MAME ROM zip + artwork zip
 
 **As built, drawing:** the window is drawn only when something may have changed: for a few frames after any input, for a second after returning, and when `tick()` of the current screen reports a changed LCD, a message that ends or a countdown. Otherwise the loop waits for events and looks at the LCD every 8 ms. `--check-idle` draws anyway and fails if a picture that would have been left out differs.
 
+**As built, iOS:** `app/platform_ios.mm` shows the system's folder and file picker and keeps bookmarks, so chosen folders are read in place and stay readable. Paths inside the app's own container are corrected at start, since it moves with every update. The picture keeps to the safe area, and nothing is drawn in the background. A controller counts once it has been used.
+
 **As built, controls:** `app/controls.cpp` works out the standard keys and buttons from each unit's own layout (one button per thumb, corner pairs, split rockers) and holds the changes to them, for all games or for one. Changes come first; whatever loses its button that way keeps its others or gets a free one, and `tests/controls_test.cpp` checks that no change on any game leaves two functions on one button. SDL knows the layout of most controllers; for others `map_unknown` assumes the usual order of plain USB pads.
 
 **Android constraint (source).** SDL3 allows only one window on Android; a second returns "Android only supports one window". The second display therefore needs our own `Presentation` with its own GL surface, which is what Yokoi does.

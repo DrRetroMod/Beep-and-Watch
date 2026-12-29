@@ -1,4 +1,5 @@
 #pragma once
+#include "platform.h"
 #include "controls.h"
 #include "game.h"
 #include "import.h"
@@ -70,7 +71,7 @@ struct App {
     void apply_mode();             // also when the system changes
     void next_mode();
     bool mode_button(float right, float y, float height, float& width, bool small = false); // returns after drawing whether it was pressed
-#ifdef __ANDROID__
+#ifdef GW_MOBILE
     bool show_keys = false;        // the device has real buttons
 #else
     bool show_keys = true;

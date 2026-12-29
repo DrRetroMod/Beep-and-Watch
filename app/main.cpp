@@ -2,6 +2,7 @@
 #include "app.h"
 #include "clock.h"
 #include "platform_android.h"
+#include "platform_ios.h"
 #include "../third_party/stb_image_write.h"
 #include <SDL3/SDL_main.h>
 #include <algorithm>
@@ -294,7 +295,7 @@ int check(App& a, const std::string& out, const std::vector<std::string>& only) 
 
 } // namespace
 
-#ifdef __ANDROID__
+#ifdef GW_MOBILE
 constexpr SDL_WindowFlags kWindowFlags = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #else
 constexpr SDL_WindowFlags kWindowFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -383,7 +384,8 @@ int main(int argc, char** argv) {
     if (hidden) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"), SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"); // fingers are handled as fingers
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
-    SDL_SetAppMetadata("Crystal32", "0.1", "app.crystal32");
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2"); // a stray swipe does not leave the game
+    SDL_SetAppMetadata("Crystal32", "0.0.1", "app.crystal32");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) { std::fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     if (SDL_Rect room; !hidden && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &room)) { // small screens: leave space for the title bar and frame
         ww = std::min(ww, std::max(480, room.w - 24));
@@ -411,6 +413,9 @@ int main(int argc, char** argv) {
 #ifdef __ANDROID__
     android_start(a);
 #endif
+#ifdef GW_IOS
+    ios_start(a);
+#endif
     a.worker = std::make_unique<Worker>(false);
     a.loader = std::make_unique<Worker>(true);
     a.importer = std::make_unique<Worker>(false);
@@ -436,7 +441,7 @@ int main(int argc, char** argv) {
         a.mark("ready to draw");
         std::vector<SDL_Gamepad*> pads;
         int stick[2] = {};
-#ifndef __ANDROID__
+#ifndef GW_MOBILE
         SDL_StartTextInput(a.window);
 #endif
         if (!show_splash) show_splash = start.empty() && !hidden;
@@ -446,10 +451,19 @@ int main(int argc, char** argv) {
         // SDL tells only watchers about going to and coming from the background; these events are never in the queue.
         // Android may also end the app any time after the first, so the game is saved right then.
         static App* app = &a;
+        static std::atomic<bool> away{false}; // iOS: nothing may be drawn, and the app is stopped soon
+        away = false;
         struct Watch { static bool SDLCALL saved(void* p, SDL_Event* e) {
             auto& play = *static_cast<std::unique_ptr<PlayScreen>*>(p);
             if ((e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_DID_ENTER_FOREGROUND) && play) play->event(*e);
             if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) app->redraw(60); // the system may still be replacing the window
+#ifdef GW_IOS
+            if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) { away = true; app->save_settings(); }
+            if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+                if (away && !play && !app->scanning) app->rescan_later(0, false); // files may have been added meanwhile
+                away = false;
+            }
+#endif
             return true;
         } };
         SDL_AddEventWatch(Watch::saved, &play);
@@ -462,7 +476,18 @@ int main(int argc, char** argv) {
         std::vector<std::pair<float, int>> pad_ups;
         SDL_Joystick* vpad = nullptr;
         std::vector<std::string> drops; // several files dropped together arrive one by one
-        auto handle = [&](const SDL_Event& e) {
+        SDL_Rect room{0, 0, iw, ih}; // the part of the window that is free of rounded corners and the camera
+        auto handle = [&](SDL_Event e) {
+#ifdef GW_IOS
+            switch (e.type) { // positions within that part
+            case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED:
+                e.tfinger.x = (e.tfinger.x * iw - room.x) / room.w; e.tfinger.y = (e.tfinger.y * ih - room.y) / room.h;
+                e.tfinger.dx *= float(iw) / room.w; e.tfinger.dy *= float(ih) / room.h;
+                break;
+            case SDL_EVENT_MOUSE_MOTION: e.motion.x -= room.x / SDL_GetWindowPixelDensity(a.window); e.motion.y -= room.y / SDL_GetWindowPixelDensity(a.window); break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: e.button.x -= room.x / SDL_GetWindowPixelDensity(a.window); e.button.y -= room.y / SDL_GetWindowPixelDensity(a.window); break;
+            }
+#endif
             switch (e.type) { // sticks never lie quite still: only when they count as pressed
             case SDL_EVENT_JOYSTICK_AXIS_MOTION: case SDL_EVENT_GAMEPAD_AXIS_MOTION: case SDL_EVENT_JOYSTICK_UPDATE_COMPLETE: case SDL_EVENT_GAMEPAD_UPDATE_COMPLETE:
             case SDL_EVENT_GAMEPAD_SENSOR_UPDATE: case SDL_EVENT_SENSOR_UPDATE: case SDL_EVENT_JOYSTICK_BATTERY_UPDATED: break;
@@ -475,7 +500,9 @@ int main(int argc, char** argv) {
             case SDL_EVENT_JOYSTICK_ADDED: map_unknown(e.jdevice.which); return;
             case SDL_EVENT_GAMEPAD_ADDED: if (!SDL_GetGamepadFromID(e.gdevice.which)) if (auto* pad = SDL_OpenGamepad(e.gdevice.which)) {
                 pads.push_back(pad);
+#ifndef GW_IOS // it may report one that nobody holds: wait until it is used
                 a.last_pad = e.gdevice.which;
+#endif
                 if (a.started) a.say(std::string(SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "Controller") + " connected.");
             } return;
             case SDL_EVENT_GAMEPAD_REMOVED: if (auto* pad = SDL_GetGamepadFromID(e.gdevice.which)) {
@@ -621,8 +648,16 @@ int main(int argc, char** argv) {
             if (a.stall && play && int(t / 2) != int((t - dt) / 2)) SDL_Delay(uint32_t(a.stall));
             SDL_GetRenderOutputSize(a.r, &iw, &ih);
             const float scale = std::max(.5f, SDL_GetWindowDisplayScale(a.window));
-            if (a.w != float(iw) || a.h != float(ih) || a.s != scale) a.redraw();
-            a.w = float(iw); a.h = float(ih);
+            SDL_Rect now_room{0, 0, iw, ih};
+#ifdef GW_IOS
+            if (away) { SDL_Delay(16); continue; }
+            SDL_SetRenderViewport(a.r, nullptr);
+            if (SDL_Rect safe; SDL_GetRenderSafeArea(a.r, &safe) && safe.w > 0 && safe.h > 0) now_room = safe;
+            SDL_SetRenderViewport(a.r, &now_room);
+#endif
+            if (std::memcmp(&room, &now_room, sizeof room) || a.w != float(room.w) || a.h != float(room.h) || a.s != scale) a.redraw();
+            room = now_room;
+            a.w = float(room.w); a.h = float(room.h);
             a.s = scale;
             a.poll_second();
             const bool news = play ? play->tick(dt) : lib.tick(dt), last_picture = !snap.empty() && t > after;

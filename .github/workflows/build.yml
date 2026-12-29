@@ -4,7 +4,7 @@ name: Windows and Linux
 
 on:
   push:
-    branches: [main, windows-linux-builds]
+    branches: [main]
     paths-ignore: ['**.md', 'android/**', 'assets/*.svg']
   workflow_dispatch:
 

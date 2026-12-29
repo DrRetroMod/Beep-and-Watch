@@ -57,7 +57,7 @@ void LibraryScreen::event(const SDL_Event& e) {
         case SDLK_DOWN: move(cols_); break;
         case SDLK_PAGEUP: move(-cols_ * 3); break;
         case SDLK_PAGEDOWN: move(cols_ * 3); break;
-#ifdef __ANDROID__
+#ifdef GW_MOBILE
         case SDLK_RETURN: case SDLK_KP_ENTER: if (SDL_TextInputActive(a_.window)) SDL_StopTextInput(a_.window); else open(); break;
 #else
         case SDLK_RETURN: case SDLK_KP_ENTER: if (!e.key.repeat) open(); break;
@@ -81,13 +81,16 @@ void LibraryScreen::event(const SDL_Event& e) {
 void LibraryScreen::welcome() {
     auto& g = *a_.g;
     const float s = a_.s, cx = a_.w / 2, y = a_.h / 2 - 130 * s;
-    auto centre = [&](const std::string& t, float yy, float size, Color c, Weight w) { g.text(t, cx - g.text_width(t, size, w) / 2, yy, size, c, w); };
+    auto centre = [&](const std::string& t, float yy, float size, Color c, Weight w) { size *= std::min(1.f, (a_.w - 40 * s) / g.text_width(t, size, w)); g.text(t, cx - g.text_width(t, size, w) / 2, yy, size, c, w); };
     centre("Add your games", y, 40 * s, theme.ink, Weight::SemiBold);
     centre("Choose the folder that holds your MAME game zips and artwork zips.", y + 62 * s, 18 * s, theme.ink, Weight::Medium);
     centre("Game files have names like gnw_ball.zip.", y + 88 * s, 18 * s, theme.soft, Weight::Medium);
     centre("Subfolders are included. Your files are never changed.", y + 112 * s, 18 * s, theme.soft, Weight::Medium);
     if (a_.button({cx - 90 * s, y + 150 * s, 180 * s, 44 * s}, "Choose folder", true)) open_folder_dialog(a_);
-#ifndef __ANDROID__
+#ifdef GW_IOS
+    centre("Or put them into the Crystal32 folder in the Files app.", y + 208 * s, 15 * s, theme.soft, Weight::Medium);
+#endif
+#ifndef GW_MOBILE
     centre("You can also drop a folder onto this window.", y + 208 * s, 15 * s, theme.soft, Weight::Medium);
 #endif
     float mw = 0;
@@ -112,7 +115,7 @@ void LibraryScreen::frame(float dt) {
     if (a_.games.empty()) { welcome(); return; }
 
     const float head = 76 * s, pad = 28 * s, gap = 18 * s;
-    cols_ = std::max(1, int((a_.w - 2 * pad + gap) / (230 * s + gap)));
+    cols_ = std::max(1, int((a_.w - 2 * pad + gap) / ((a_.w < 500 * s ? 150 : 230) * s + gap))); // two on a phone held upright
     const float cw = (a_.w - 2 * pad - gap * (cols_ - 1)) / cols_, art_h = cw * .8f, ch = art_h + 56 * s;
     const auto list = visible();
     sel_ = std::clamp(sel_, 0, std::max(0, int(list.size()) - 1));

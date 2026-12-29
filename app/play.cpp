@@ -213,7 +213,7 @@ void PlayScreen::options(int sel) {
                 add(a_.close_up ? "Other screen: close-up" : "Other screen: half the device", [this] { a_.close_up = !a_.close_up; a_.second_dirty = true; });
         }
     }
-#ifdef __ANDROID__
+#ifdef GW_MOBILE
     add(a_.show_keys ? "Touch buttons: shown" : "Touch buttons: only when needed", [this] { a_.show_keys = !a_.show_keys; a_.second_dirty = true; });
 #else
     add(a_.show_keys ? "Key labels: shown" : "Key labels: hidden", [this] { a_.show_keys = !a_.show_keys; });
@@ -314,7 +314,7 @@ void PlayScreen::edit_frame() {
     for (int c = 0; c < edit_.cols; c++) {
         const float x = pad + c * (cw + gap) + cw * .38f;
         float next = x;
-#ifdef __ANDROID__
+#ifdef GW_MOBILE
         const bool keys = SDL_HasKeyboard();
 #else
         const bool keys = true;
@@ -341,7 +341,7 @@ void PlayScreen::edit_frame() {
         g.text(g.fit(name, size, b.w * .36f - m, Weight::SemiBold), b.x + m, ty, size, theme.ink, Weight::SemiBold);
         float x = b.x + b.w * .38f;
         for (const Device d : {kKeys, kPad}) {
-#ifdef __ANDROID__
+#ifdef GW_MOBILE
             if (d == kKeys && !SDL_HasKeyboard()) continue;
 #endif
             std::string t;
@@ -439,10 +439,10 @@ void PlayScreen::controls(SDL_FRect area, bool large) {
             const auto bound = a_.controls.get(game_.info->id, dev, slot_of(*game_.info, in));
             c.text = slot_name(*game_.info, slot_of(*game_.info, in));
             c.key = bound.empty() ? c.text : source_name(dev, bound[0], a_.pad());
-#ifdef __ANDROID__
+            if (two && !system) c.text = "P" + std::to_string(in.player + 1) + " " + c.text;
+#ifdef GW_MOBILE
             if (dev == kKeys || large) c.key = c.text; // no keyboard to name
 #endif
-            if (two && !system) c.text = "P" + std::to_string(in.player + 1) + " " + c.text;
             c.input = i;
             c.kw = g.text_width(c.key, size, Weight::SemiBold) + 14 * s;
             c.w = c.kw + g.text_width(c.text, size) + 16 * s;
@@ -553,7 +553,9 @@ void PlayScreen::lower(SDL_FRect area) {
     const bool dual = a_.dual(), tall = game_.info->layout == gw::Layout::Vertical;
     if (dual && a_.screen_only && !tall) { controls(area, true); return; } // the LCDs are on the other screen
     const bool unit = !a_.screen_only && v_->has_button_art();
-#ifdef __ANDROID__
+#if defined(GW_IOS)
+    const bool needed = !unit && !a_.last_pad;
+#elif defined(GW_MOBILE)
     const bool needed = !unit && (!SDL_HasGamepad() || (dual && !a_.screen_only));
 #else
     const bool needed = !unit && dual;
@@ -583,7 +585,7 @@ void PlayScreen::start_hint(SDL_FRect area) {
     const auto bound = a_.controls.get(game_.info->id, dev, slot_of(*game_.info, game_.info->inputs[a]));
     const std::string start = slot_name(*game_.info, slot_of(*game_.info, game_.info->inputs[a]));
     std::string t = "Press " + start + " to start";
-#ifdef __ANDROID__
+#ifdef GW_MOBILE
     const bool name = dev == kPad;
 #else
     const bool name = true;
