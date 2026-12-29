@@ -1,0 +1,12 @@
+# cmake -DOUT=file -P embed.cmake : turns bundled files into a C++ include; FILES is "name|file;name|file".
+get_filename_component(ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+set(text "// Fonts: Barlow, SIL Open Font License 1.1 (assets/Barlow-OFL.txt)\n")
+foreach(pair ${FILES})
+  string(REPLACE "|" ";" pair "${pair}")
+  list(GET pair 0 name)
+  list(GET pair 1 file)
+  file(READ "${ROOT}/assets/${file}" hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+  string(APPEND text "static const unsigned char ${name}[] = {${hex}};\n")
+endforeach()
+file(WRITE "${OUT}" "${text}")

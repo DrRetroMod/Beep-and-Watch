@@ -1,0 +1,151 @@
+# Game & Watch emulator: research and design
+
+Researched 2026-12-29. "Source" means I read the code; "reported" means a project or website says so and I did not verify it. Nothing has been built or run yet.
+
+## 1. The hardware
+
+Every Nintendo Game & Watch from 1980 to 1991 runs on a Sharp 4-bit microcontroller clocked by a 32.768 kHz watch crystal. There is no framebuffer: the chip switches pre-shaped LCD segments on and off.
+
+| Chip | MAME entries* | ROM | Display | Sound |
+|---|---|---|---|---|
+| SM5A | 17 | 1.8 KB | 9 groups x 4 segments x 2 commons | Program toggles a pin |
+| SM510 | 18 | 2.7 KB | 2 groups x 16 x 4, plus blink-capable `bs` lines | Pin gated by the clock divider |
+| SM511 | 20 | 4 KB | As SM510 | Separate 256-byte melody ROM |
+| SM512 | 4 | 4 KB | 3 groups x 16 x 4, plus `bs` | As SM511 |
+
+*59 `gnw_` entries in MAME's driver, including variants. 15 are Multi Screen: 12 stacked vertically, 3 side by side (Mario Bros., Rain Shower, Life Boat).
+
+Not dumped or emulated, per MAME's notes: the tabletop Donkey Kong Jr., Snoopy and Popeye, and the Tetris Jr. prototype. MAME assumes the first three match their Panorama versions.
+
+## 2. How existing projects do it
+
+| Project | Approach | Licence | What we take from it |
+|---|---|---|---|
+| [MAME](https://github.com/mamedev/mame) | Real ROM on an emulated chip | `sm510` CPU and `hh_sm510` driver files are BSD-3-Clause; MAME as a whole is GPL-2 | CPU behaviour, per-game wiring, reference for testing |
+| [gw-libretro](https://github.com/libretro/gw-libretro) (RetroArch) | Hand-written **simulations** converted from MADrigal's Delphi code. Runs no original ROM | zlib core; games licensed separately | Little: it cannot be accurate by design |
+| [segment](https://github.com/MMagTech/segment) | Sharp CPUs in Lua, packed for the RetroArch core | BSD-3-Clause | Trace-testing method, notes on artwork-pack quirks |
+| [Yokoi](https://github.com/RetroValou/Yokoi_Game_-_Watch_emulator_3ds) | Real emulation on 3DS, Android and Linux handhelds, with dual-screen support | README says public domain | Proof that Android dual-screen works; its pitfalls |
+| [fpga-gameandwatch](https://github.com/agg23/fpga-gameandwatch) | Chip in hardware (Pocket, MiSTer) | MIT (MiSTer parts GPLv3) | Independent CPU docs, scanned Sharp datasheets |
+| [LCD-Game-Emulator](https://github.com/bzhxx/LCD-Game-Emulator) / [Shrinker](https://github.com/bzhxx/LCD-Game-Shrinker) | MAME-derived core for modded hardware | GPL-3 | Reference only; do not copy code |
+
+**Yokoi is the closest thing to this project.** Its gaps are our reason to exist:
+
+- No Windows, macOS or iOS version.
+- Users must run Python scripts to build a ROM pack first.
+- Its README lists "very imperfect sound" on SM510 games and occasional end-of-game freezes on SM5A games.
+
+## 3. What accuracy requires
+
+**CPU.** Port MAME's four cores. Details that are easy to miss (source):
+
+- The low 6 bits of the program counter step through an LFSR sequence, not +1.
+- A skipped instruction still takes its full time.
+- `CEND` halts the CPU until a key press or the 1-second tick.
+- SM511/SM512 can switch between 8 kHz and 16 kHz instruction rates.
+- Multiple active input strobes are ORed together.
+
+**Sound.** The output is a 1-bit pin that can change on any 32.768 kHz tick. Record it on every tick and resample with a band-limited filter. Naive resampling aliases. Add an optional piezo-speaker response filter.
+
+**LCD.** This is where we can beat MAME:
+
+- SM5A games visibly flicker without persistence. MAME uses a 1 kHz counter per segment (8 ticks to turn on, 17 to turn off by default) and overrides it for games such as Turtle Bridge and Squish, where unwanted segments would otherwise appear.
+- MAME's output is strictly on or off. Its source notes that its SVG screen cannot set brightness per segment.
+- We keep a continuous darkness value per segment, giving real fades and ghosting. The curve needs calibrating against slow-motion video of a real unit.
+
+**Known limits, even in MAME (source):** 20 melody ROMs, 16 of them for Nintendo entries, were reconstructed from playback and still need verification. A few SM511 opcodes are educated guesses. "As accurate as MAME" is testable; "identical to hardware" needs real units.
+
+## 4. Architecture
+
+```
+MAME ROM zip + artwork zip
+        |
+   Importer (on device): verify hashes, parse SVG + .lay
+        |
+   Core (C++17, no dependencies): CPU, LCD state, 1-bit audio, save states
+        |
+   Renderer + audio + input
+        |
+   Shells: SDL3 desktop | SDL3 iOS | Android (SDL3 + second-display code)
+```
+
+**Language: C++17.** MAME's reference is C++, it builds on all five platforms, and Clang, CMake, Xcode and the Android NDK are already on this Mac. Rust would work but means retranslating the reference.
+
+**Core.** A plain library with `load`, `run(ticks)`, `set_input`, `segments`, `audio` and `save/load_state`. It is deterministic, so every bug can be replayed. A libretro wrapper would be a cheap extra later.
+
+**Game table.** Per-game chip, input wiring, mask options, screen layout and LCD timing, generated from MAME's BSD-licensed driver file.
+
+**Importer.** Users pick their MAME zips and play, with no scripts. Segments are SVG shapes whose `title` is `x.y.z` (group, segment, common). MAME uses a modified nanosvg because the upstream version does not expose `title`; we need the same small patch.
+
+**Renderer.** Draws in layers, once per display:
+
+1. Backdrop (printed scenery)
+2. Faint "off" segments (adjustable)
+3. Segment shadow, offset onto the backdrop
+4. Active segments, multiplied by darkness
+5. Coloured overlays, glass reflection, bezel and unit art
+6. Pressed-button art
+
+**As built:** layouts become a flat list of textured rectangles with a blend mode and tint, drawn with SDL_Renderer (Metal on the Mac, and it has back ends for the other platforms). LCD segments are rasterised once, then only changed areas are recomposed. No OpenGL code was needed on the desktop. On Android the second picture is drawn to a texture by the same renderer, read back and posted to its own surface, only when it changed.
+
+## 5. Screens
+
+| Mode | Behaviour |
+|---|---|
+| Single screen | Whole unit, LCD only, or both LCDs stacked / side by side |
+| Dual screen | Top LCD on the upper panel, bottom LCD and touch buttons on the lower |
+| Single-LCD game on a dual device | LCD on one panel, unit controls on the other |
+| Desktop | One window |
+
+**As built:** Options in a game chooses between the whole device and the screen only. Screen only uses the pack's own "Background Only" view (all 56 supplied packs have one) and otherwise cuts the LCDs out of the device. On two displays, Options can also turn the second one off, move the buttons to the other display, and choose what the other display shows.
+
+**As built, controls:** `app/controls.cpp` holds the standard keys and buttons and the changes to them, for all games or for one. Giving a button away swaps it, and `tests/controls_test.cpp` checks that no change on any game leaves two functions on one button. SDL knows the layout of most controllers; for others `map_unknown` assumes the usual order of plain USB pads.
+
+**Android constraint (source).** SDL3 allows only one window on Android; a second returns "Android only supports one window". The second display therefore needs our own `Presentation` with its own GL surface, which is what Yokoi does.
+
+Lessons from Yokoi's code and reports:
+
+- Find displays through `DisplayManager`; never hardcode IDs. The AYN Thor reports the top screen as primary, others the bottom, so a **swap screens** option is essential.
+- Touching the second display moves focus there. Forward controller input or the buttons stop working.
+- Recreate the second display after pause and resume.
+- Drive emulation from its own clock, not either display's refresh.
+
+## 6. What makes it feel authentic
+
+- Working clock and alarm. These units were never switched off, so save on exit and restore on launch.
+- **As built:** on return, the time cells in the chip's RAM are moved forward by the time away, using a table made by `tools/gw_clock.cpp` (`app/clocks.inc`). When the unit shows the time, the chip then runs up to the next minute so that it redraws the digits itself. During a game only the hidden time cells change. `--check` compares this with really running 7 and 125 minutes, on every game.
+- **As built:** the machine and its sound run on their own thread (`app/runner.cpp`), so slow drawing cannot interrupt them. It follows the sound card's clock. SDL reports going to and coming from the background only to event watchers, never through the queue, so `app/main.cpp` pauses and resumes the thread from a watcher.
+- **As built:** imported artwork (`app/import.cpp`) is checked before use: every picture a view needs must be present and sound, sizes are limited, and names are only looked up inside the pack.
+- All real buttons: Game A, Game B, Time, Alarm and the recessed ACL reset.
+- Haptics and animated button art on touch devices.
+- Crystal Screen (transparent), Panorama (mirrored) and Tabletop looks as per-game presets.
+- Optional factory cheats that exist in the ROMs, such as infinite lives.
+
+## 7. Legal and store constraints
+
+Not legal advice.
+
+- Ship no ROMs, segment graphics or artwork, and do not link to them. Artwork packs belong to their creators.
+- Avoid "Nintendo" and "Game & Watch" in the app name and icon.
+- Keep the MAME copyright notice for derived files. Reuse only files marked BSD-3-Clause.
+- iOS: Apple has allowed retro console emulators since 2024 (reported). Check current guideline 4.7 before submitting.
+
+## 8. Build order
+
+Status, 29 December 2026: milestones 1 to 3 are built on the Mac for all 56 supplied games, along with the artwork part of 4 and saved states. Clock catch-up is built and checked on all 56 games. The Android version (milestone 5) runs on an emulated dual-screen device with touch, simulated controller, sound and saving; it has not run on a real AYN Thor. Not done: comparison with real hardware, and Windows, Linux and iOS.
+
+| # | Milestone | Done when |
+|---|---|---|
+| 1 | SM5A and SM510 cores, command-line runner | Instruction traces match MAME on a scripted run for one game per chip |
+| 2 | Importer and Mac window, single LCD | *Ball* and *Donkey Kong Jr.* playable with sound |
+| 3 | Multi Screen layouts, SM511/SM512 melody | *Donkey Kong* and *Zelda* playable |
+| 4 | LCD response, shadows, unit artwork | Compared side by side with video of real hardware |
+| 5 | Android, single then dual screen | Runs on a real dual-screen device |
+| 6 | Windows and Linux packages, save/clock catch-up | All 59 entries boot and respond to input |
+| 7 | iOS | Runs on a device; store decision made |
+
+Android comes before Windows and Linux because the second display is the largest technical risk; SDL3 covers the desktops.
+
+## 9. Needed from you
+
+- MAME-format ROM zips from units you own (start with `gnw_ball`, `gnw_dkjr`, `gnw_dkong`), plus matching artwork zips.
+- A try on the target device, the AYN Thor.

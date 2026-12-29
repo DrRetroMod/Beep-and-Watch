@@ -1,0 +1,650 @@
+#include "splash.h"
+#include "app.h"
+#include "clock.h"
+#include "platform_android.h"
+#include "../third_party/stb_image_write.h"
+#include <SDL3/SDL_main.h>
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <random>
+
+using namespace ui;
+
+namespace {
+
+bool save_png(SDL_Renderer* r, const std::string& file) {
+    SDL_Surface* raw = SDL_RenderReadPixels(r, nullptr);
+    SDL_Surface* px = raw ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : nullptr;
+    SDL_DestroySurface(raw);
+    if (!px) return false;
+    const bool ok = stbi_write_png(file.c_str(), px->w, px->h, 4, px->pixels, px->pitch) != 0;
+    SDL_DestroySurface(px);
+    return ok;
+}
+
+uint64_t lcd_hash(const gw::Machine& m) {
+    uint64_t h = 1469598103934665603ull;
+    for (int g = 0; g < gw::Machine::kMaxRows; g++)
+        for (int b = 0; b < gw::Machine::kMaxCols; b++)
+            for (int c = 0; c < 4; c++) h = (h ^ uint64_t(m.segment_on(g, b, c))) * 1099511628211ull;
+    return h;
+}
+
+// What the display and buzzer do over 2 s, optionally with one input tapped.
+uint64_t outcome(const std::vector<uint8_t>& state, int input, gw::Machine& m) {
+    m.restore(state);
+    uint64_t h = 0;
+    std::vector<uint8_t> audio;
+    for (int i = 0; i < 128; i++) {
+        if (input >= 0 && i == 1) m.set_input(input, true);
+        if (input >= 0 && i == 12) m.set_input(input, false);
+        audio.clear();
+        m.run(512, &audio);
+        h = h * 31 + lcd_hash(m);
+        for (auto a : audio) h = h * 3 + a;
+    }
+    return h;
+}
+
+void put(std::vector<uint8_t>& o, uint32_t v, int n) { while (n--) { o.push_back(uint8_t(v)); v >>= 8; } }
+
+// --render GAME: runs a button script (gw-trace format: tick port mask pressed),
+// then writes the last frame and the buzzer's raw output. Fails on any load problem.
+int render(App& a, const std::string& id, const std::string& script, float seconds, const std::string& view, const std::string& png, const std::string& wav) {
+    auto* e = a.entry(id);
+    if (!e) { std::fprintf(stderr, "%s: not in the library\n", id.c_str()); return 1; }
+    auto d = load_game(*e->info, e->rom, e->art, view, 4096);
+    if (!d->error.empty()) { std::fprintf(stderr, "%s: %s\n", id.c_str(), d->error.c_str()); return 1; }
+    int code = 0;
+    if (!d->warning.empty()) {
+        std::fprintf(stderr, "%s: %s\n", id.c_str(), d->warning.c_str());
+        if (d->warning.find("rtwork") != std::string::npos) code = 1;
+    }
+    if (!view.empty() && d->views[d->view].name != view) {
+        std::fprintf(stderr, "%s: no view \"%s\"; it has:\n", id.c_str(), view.c_str());
+        for (auto& v : d->views) std::fprintf(stderr, "  %s\n", v.name.c_str());
+        return 1;
+    }
+    struct Press { uint64_t tick; int port, mask, on; };
+    std::vector<Press> presses;
+    if (!script.empty()) {
+        std::ifstream f(script);
+        if (!f) { std::fprintf(stderr, "cannot read %s\n", script.c_str()); return 1; }
+        for (Press p; f >> p.tick >> p.port >> p.mask >> p.on;) presses.push_back(p);
+        std::stable_sort(presses.begin(), presses.end(), [](const Press& l, const Press& r) { return l.tick < r.tick; });
+    }
+    auto& m = *d->machine;
+    const uint64_t end = uint64_t(double(seconds) * gw::Machine::kTickRate);
+    std::vector<uint8_t> audio;
+    for (auto& p : presses) {
+        if (p.tick >= end) break;
+        if (p.tick > m.ticks()) m.run(int(p.tick - m.ticks()), &audio);
+        for (int i = 0; i < e->info->input_count; i++)
+            if (e->info->inputs[i].port == p.port && e->info->inputs[i].mask == p.mask) m.set_input(i, p.on != 0);
+    }
+    if (end > m.ticks()) m.run(int(end - m.ticks()), &audio);
+    if (!png.empty()) {
+        GameView v(std::move(d));
+        v.upload(a.r);
+        SDL_SetRenderDrawColor(a.r, Uint8(a.back >> 16), Uint8(a.back >> 8), Uint8(a.back), 255);
+        SDL_RenderClear(a.r);
+        v.update(0);
+        v.draw(a.r, {0, 0, a.w, a.h});
+        if (!save_png(a.r, png)) { std::fprintf(stderr, "cannot write %s\n", png.c_str()); code = 1; }
+    }
+    if (!wav.empty()) {
+        std::vector<uint8_t> o;
+        const uint32_t bytes = uint32_t(audio.size() * 2);
+        for (char c : std::string("RIFF")) o.push_back(uint8_t(c));
+        put(o, 36 + bytes, 4);
+        for (char c : std::string("WAVEfmt ")) o.push_back(uint8_t(c));
+        put(o, 16, 4); put(o, 1, 2); put(o, 1, 2); put(o, 32768, 4); put(o, 65536, 4); put(o, 2, 2); put(o, 16, 2);
+        for (char c : std::string("data")) o.push_back(uint8_t(c));
+        put(o, bytes, 4);
+        for (auto l : audio) put(o, l ? 8192 : 0, 2);
+        std::ofstream f(wav, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(o.data()), std::streamsize(o.size()));
+        if (!f) { std::fprintf(stderr, "cannot write %s\n", wav.c_str()); code = 1; }
+    }
+    return code;
+}
+
+// Clock catch-up against really running the same time, in clock mode and during a game.
+std::string check_clock(const gw::GameInfo& g, const gw::RomSet& rs) {
+    gw::Machine a(g), b(g);
+    a.load(rs.rom, rs.melody);
+    b.load(rs.rom, rs.melody);
+    a.run(32768 * 3);
+    a.press(gw::Action::Time, true); a.run(8192); a.press(gw::Action::Time, false);
+    a.run(32768 * 7);
+    // Digits hold still for 40 s; animation does not, and may be at a different step. 1 = on, 0 = off, -1 = moving.
+    const auto steady = [](gw::Machine& m) {
+        std::vector<int> n(gw::Machine::kMaxRows * gw::Machine::kMaxCols * 4);
+        for (int i = 0; i < 320; i++) {
+            m.run(4096);
+            for (size_t k = 0; k < n.size(); k++) n[k] += m.segment_on(int(k) / 64, int(k) / 4 % 16, int(k) % 4);
+        }
+        for (auto& v : n) v = v == 320 ? 1 : v ? -1 : 0;
+        return n;
+    };
+    // Which segments show the time: those that change with the time and depend on nothing else.
+    // Two starting points a few minutes apart are moved to the same 40 times; the demo animation differs between them.
+    std::vector<int> digits;
+    std::vector<std::vector<int>> seen[2];
+    const auto start = a.save();
+    for (int from = 0; from < 2; from++) {
+        a.restore(start);
+        const int later = from ? 3 : 0;
+        a.run(32768 * 60 * later);
+        const auto st = a.save();
+        for (int i = 0; i < 40; i++) {
+            b.restore(st);
+            const long long minutes = i < 24 ? (i + 1) * 60 : i < 34 ? 60 + (i - 23) : 60 + (i - 33) * 10;
+            if (advance_clock(b, (minutes - later) * 60) < 0) return " [clock not found running]";
+            std::vector<int> now(gw::Machine::kMaxRows * gw::Machine::kMaxCols * 4);
+            for (size_t k = 0; k < now.size(); k++) now[k] = b.segment_on(int(k) / 64, int(k) / 4 % 16, int(k) % 4);
+            seen[from].push_back(now);
+        }
+    }
+    a.restore(start);
+    digits.resize(seen[0][0].size());
+    for (size_t k = 0; k < digits.size(); k++) {
+        bool changes = false, same = true;
+        for (int i = 0; i < 40; i++) changes |= seen[0][i][k] != seen[0][0][k], same &= seen[0][i][k] == seen[1][i][k];
+        digits[k] = changes && same;
+    }
+    const auto differ = [&digits](const std::vector<int>& x, const std::vector<int>& y) {
+        int d = 0;
+        for (size_t i = 0; i < x.size(); i++) d += digits[i] && x[i] >= 0 && y[i] >= 0 && x[i] != y[i];
+        return d;
+    };
+    const auto shown = std::count(digits.begin(), digits.end(), 1);
+    std::string bad = shown < 16 ? " [only " + std::to_string(shown) + " time segments]" : "";
+    const auto idle = a.save();
+    for (int gap : {7, 125}) { // minutes
+        a.restore(idle);
+        b.restore(a.save());
+        const int owed = advance_clock(b, gap * 60);
+        if (owed < 0) return " [clock not found running]";
+        a.run(32768 * (60 * gap - owed));
+        if (clock_minutes(a) != clock_minutes(b)) bad += " [clock wrong after " + std::to_string(gap) + " min]";
+        if (differ(steady(a), steady(b))) bad += " [clock display differs after " + std::to_string(gap) + " min]";
+    }
+    // Around the day, an hour at a time: each step must land on an hour the chip itself then carries on from
+    a.restore(idle);
+    int t = clock_minutes(a);
+    for (int h = 0; h < 24; h++) {
+        const int owed = advance_clock(a, 3600);
+        const int now = clock_minutes(a);
+        if (owed < 0 || (now - t + 1440) % 720 != 60) { bad += " [hour step " + std::to_string(h) + " wrong]"; break; }
+        t = now;
+    }
+    a.restore(idle);
+    a.press(gw::Action::GameA, true); a.run(8192); a.press(gw::Action::GameA, false);
+    a.run(32768 * 4);
+    b.restore(a.save());
+    const int before = clock_minutes(a);
+    if (advance_clock(b, 125 * 60) < 0) return bad + " [clock not running during a game]";
+    if ((clock_minutes(b) - before + 1440) % 720 != 125) bad += " [game clock wrong]";
+    int cells = 0;
+    for (int i = 0; i < 128; i++) cells += a.cpu().state().ram[i] != b.cpu().state().ram[i];
+    if (cells > 4 || a.ticks() != b.ticks()) bad += " [catch-up touched the game]";
+    return bad;
+}
+
+// Headless check of every game: boots, picture, sound, controls, save states.
+int check(App& a, const std::string& out, const std::vector<std::string>& only) {
+    std::filesystem::create_directories(out);
+    int bad = 0, n = 0;
+    for (auto& e : a.games) {
+        const std::string id = e.info->id;
+        if (!only.empty() && std::find(only.begin(), only.end(), id) == only.end()) continue;
+        n++;
+        auto d = load_game(*e.info, e.rom, e.art, "", 2048);
+        if (!d->error.empty()) { std::printf("%-14s FAIL %s\n", id.c_str(), d->error.c_str()); bad++; continue; }
+        auto& m = *d->machine;
+        std::string problems;
+        m.run(32768 * 3);
+        gw::Machine twin(*e.info);
+        auto rs_zip = gw::Zip::open(e.rom);
+        std::string err;
+        auto rs = gw::load_romset(*e.info, *rs_zip, err);
+        twin.load(rs->rom, rs->melody);
+
+        std::vector<bool> works(e.info->input_count);
+        auto probe = [&] {
+            const auto st = m.save();
+            const uint64_t base = outcome(st, -1, twin);
+            for (int i = 0; i < e.info->input_count; i++)
+                if (!works[i] && e.info->inputs[i].action != gw::Action::Cheat) works[i] = outcome(st, i, twin) != base;
+        };
+        probe();
+        m.press(gw::Action::GameA, true); m.run(8000);
+        m.press(gw::Action::GameA, false);
+        std::vector<uint8_t> audio;
+        std::mt19937 rng(7);
+        size_t edges = 0;
+        std::string unclickable;
+        std::unique_ptr<GameView> v = std::make_unique<GameView>(std::move(d));
+        v->upload(a.r);
+        int lit = 0;
+        for (int s = 0; s < 40; s++) {
+            // play badly but busily
+            const int i = int(rng() % e.info->input_count);
+            const auto act = e.info->inputs[i].action;
+            const bool ok = act < gw::Action::GameA;
+            if (ok) m.set_input(i, true);
+            m.run(9000, &audio);
+            if (ok) m.set_input(i, false);
+            m.run(9000, &audio);
+            if (s % 4 == 0) probe();
+            if (s == 12) {
+                SDL_SetRenderDrawColor(a.r, theme.back.r, theme.back.g, theme.back.b, 255);
+                SDL_RenderClear(a.r);
+                v->update(a.ghost);
+                v->draw(a.r, {0, 0, a.w, a.h});
+                for (auto& p : v->data->panels) lit += p->lit_count();
+                save_png(a.r, out + "/" + id + ".png");
+            }
+        }
+        {
+            for (int i = 0; i < e.info->input_count; i++) {
+                if (e.info->inputs[i].action == gw::Action::Cheat) continue;
+                m.set_input(i, true);
+                bool reachable = false;
+                v->draw(a.r, {0, 0, a.w, a.h});
+                for (float y = 1; y < a.h && !reachable; y += 3) for (float x = 1; x < a.w && !reachable; x += 3) reachable = v->input_at(x, y) == i;
+                m.set_input(i, false);
+                if (!reachable) unclickable += std::string(" ") + slot_name(*e.info, slot_of(*e.info, e.info->inputs[i]));
+            }
+            // a second picture with every hit area marked
+            SDL_RenderClear(a.r);
+            v->draw(a.r, {0, 0, a.w, a.h});
+            SDL_SetRenderDrawBlendMode(a.r, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(a.r, 255, 0, 255, 255);
+            for (auto& h : v->hits()) SDL_RenderRect(a.r, &h.box);
+            save_png(a.r, out + "/" + id + "-hits.png");
+        }
+        for (size_t i = 1; i < audio.size(); i++) edges += audio[i] != audio[i - 1];
+        // a restored machine must carry on identically
+        const auto st = m.save();
+        twin.restore(st);
+        m.run(50000); twin.run(50000);
+        if (m.save() != twin.save()) problems += " [save state differs]";
+        problems += check_clock(*e.info, *rs);
+        if (!lit) problems += " [blank display]";
+        if (!edges) problems += " [no sound]";
+        for (int i = 0; i < e.info->input_count; i++)
+            if (!works[i] && e.info->inputs[i].action != gw::Action::Cheat) {
+                const auto& in = e.info->inputs[i];
+                problems += " [no reaction: port " + std::to_string(in.port) + " mask " + std::to_string(in.mask) + " key " + slot_name(*e.info, slot_of(*e.info, in)) + "]";
+            }
+        if (!v->data->warning.empty()) problems += " (" + v->data->warning + ")";
+        std::printf("%-14s lit %3d  sound edges %6zu  buttons on art %s%s\n", id.c_str(), lit, edges, v->has_button_art() ? "yes" : "no ", ((unclickable.empty() ? "" : " (not on art:" + unclickable + ")") + problems).c_str());
+        std::fflush(stdout);
+        if (problems.find('[') != std::string::npos) bad++;
+    }
+    std::printf("%d games checked, %d with problems\n", n, bad);
+    return bad ? 1 : 0;
+}
+
+} // namespace
+
+#ifdef __ANDROID__
+constexpr SDL_WindowFlags kWindowFlags = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#else
+constexpr SDL_WindowFlags kWindowFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#endif
+
+// --import PATH..., --import-as GAME, --undo-artwork GAME, --views: the same steps as in the app, without a window.
+int artwork(App& a, const std::vector<std::string>& paths, const std::string& game, const std::vector<std::string>& undo, bool views) {
+    int code = 0;
+    if (!paths.empty()) {
+        std::vector<Source> chosen;
+        for (auto p : paths) { while (p.size() > 1 && p.back() == '/') p.pop_back(); chosen.push_back({std::filesystem::u8path(p).filename().u8string(), p}); }
+        const auto r = import_packs(chosen, a.pref, game, a.stop, [](int, int) {});
+        for (auto& i : r.added) std::printf("added    %-14s %s\n", i.game.c_str(), i.path.c_str());
+        for (auto& u : r.unknown) std::printf("unknown  %s (use --import-as GAME)\n", u.name.c_str());
+        for (auto& s : r.skipped) std::printf("skipped  %s\n", s.c_str());
+        a.import_done(r);
+        std::printf("%d added, %d unknown, %d skipped\n", int(r.added.size()), int(r.unknown.size()), int(r.skipped.size()));
+        if (!r.skipped.empty() || !r.unknown.empty()) code = 2;
+    }
+    for (auto& id : undo) { const bool ok = a.undo_art(id); std::printf("undo     %-14s %s\n", id.c_str(), ok ? "done" : "nothing imported"); if (!ok) code = 2; }
+    if (!views) return code;
+    int with_art = 0, total = 0, bad = 0, closed = 0; // closed: views of the shut case, which show no screen
+    for (auto& e : a.games) {
+        auto d = load_game(*e.info, e.rom, e.art, "", 1024);
+        const int n = int(d->views.size());
+        with_art += n > 1;
+        std::printf("%-14s %d views  %s\n", e.info->id, n, e.art.c_str());
+        for (int i = 0; i < n; i++, total++) {
+            d->view = i;
+            if (i || !d->warning.empty()) { d->warning.clear(); load_view_images(*d, e.art, 1024); }
+            bool screen = false, picture = false;
+            for (auto& it : d->views[i].items) { screen |= it.screen >= 0; picture |= !it.image.empty(); }
+            closed += !screen && picture;
+            if (d->warning.empty() && d->error.empty() && (screen || picture)) continue;
+            bad++;
+            std::printf("    %s: %s\n", d->views[i].name.c_str(), !d->error.empty() ? d->error.c_str() : !d->warning.empty() ? d->warning.c_str() : "nothing to see in this view");
+        }
+    }
+    std::printf("%d games, %d with artwork, %d views (%d of the closed case), %d with problems\n", int(a.games.size()), with_art, total, closed, bad);
+    return bad ? 1 : code;
+}
+
+int main(int argc, char** argv) {
+    App a;
+    std::string snap, start, check_dir, pref, render_id, script, view, wav;
+    float seconds = 10;
+    std::vector<std::string> only, extra, imports, undo;
+    std::string import_as;
+    bool all_views = false, show_splash = false;
+    float after = 3;
+    int ww = 1180, wh = 800;
+    std::vector<std::pair<float, std::string>> typed; // --key SECONDS:NAME, click@X,Y, tap2@X,Y, pad@BUTTON or drop@PATH, for tests
+    for (int i = 1; i < argc; i++) {
+        const std::string o = argv[i];
+        const auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
+        if (o == "--folder") extra.push_back(next());
+        else if (o == "--game") start = next();
+        else if (o == "--data") pref = next();
+        else if (o == "--snap") snap = next();
+        else if (o == "--after") after = float(std::atof(next().c_str()));
+        else if (o == "--size") std::sscanf(next().c_str(), "%dx%d", &ww, &wh);
+        else if (o == "--key") { const auto v = next(); const auto p = v.find(':'); if (p != std::string::npos) typed.push_back({float(std::atof(v.c_str())), v.substr(p + 1)}); }
+        else if (o == "--second") { int sw = 0, sh = 0; float k = 1; if (std::sscanf(next().c_str(), "%dx%d@%f", &sw, &sh, &k) >= 2) second_fake(sw, sh, k); }
+        else if (o == "--timing") a.timing = true;
+        else if (o == "--theme") { const auto v = next(); a.mode_fixed = true; a.mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System; }
+        else if (o == "--stall") a.stall = std::atoi(next().c_str());
+        else if (o == "--tap") a.tap = std::fopen(next().c_str(), "wb");
+        else if (o == "--import") imports.push_back(next());
+        else if (o == "--import-as") import_as = next();
+        else if (o == "--undo-artwork") undo.push_back(next());
+        else if (o == "--views") all_views = true;
+        else if (o == "--splash") show_splash = true;
+        else if (o == "--check") check_dir = next();
+        else if (o == "--render") render_id = next();
+        else if (o == "--script") script = next();
+        else if (o == "--seconds") seconds = float(std::atof(next().c_str()));
+        else if (o == "--back") a.back = Uint32(std::strtoul(next().c_str(), nullptr, 16));
+        else if (o == "--view") view = next();
+        else if (o == "--wav") wav = next();
+        else if (o.rfind("gnw_", 0) == 0) only.push_back(o);
+    }
+    const bool art_job = !imports.empty() || !undo.empty() || all_views;
+    const bool hidden = art_job || !snap.empty() || !check_dir.empty() || !render_id.empty();
+    if (hidden) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"), SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"); // fingers are handled as fingers
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    SDL_SetAppMetadata("Crystal32", "0.1", "app.crystal32");
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) { std::fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+    if (!SDL_CreateWindowAndRenderer("Crystal32", ww, wh, kWindowFlags, &a.window, &a.r)) {
+        std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
+        return 1;
+    }
+    set_window_icon(a.window);
+    SDL_SetWindowMinimumSize(a.window, 480, 420);
+    SDL_SetRenderVSync(a.r, 1);
+    a.g = std::make_unique<Gfx>(a.r);
+    if (pref.empty()) {
+        char* p = SDL_GetPrefPath(nullptr, "Crystal32");
+        a.pref = p ? p : "./";
+        SDL_free(p);
+    } else a.pref = pref + "/";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::u8path(a.pref + "thumbs"), ec);
+    std::filesystem::create_directories(std::filesystem::u8path(a.pref + "states"), ec);
+    a.load_settings();
+    a.controls.load(a.pref + "controls.txt");
+    a.apply_mode();
+#ifdef __ANDROID__
+    android_start(a);
+#endif
+    a.worker = std::make_unique<Worker>(false);
+    a.loader = std::make_unique<Worker>(true);
+    a.importer = std::make_unique<Worker>(false);
+    a.load_packs();
+    int iw = 0, ih = 0;
+    SDL_GetRenderOutputSize(a.r, &iw, &ih);
+    a.w = float(iw); a.h = float(ih);
+    a.load_index();
+    if (!extra.empty()) { // command line: scan now
+        for (auto& f : extra) if (std::find(a.folders.begin(), a.folders.end(), f) == a.folders.end()) a.folders.push_back(f);
+        a.rescan();
+    } else if (!a.folders.empty()) a.rescan_later(0, false);
+
+    int code = 0;
+    if (art_job) code = artwork(a, imports, import_as, undo, all_views);
+    if (art_job && snap.empty() && check_dir.empty() && render_id.empty()) {}
+    else if (!render_id.empty()) code = render(a, render_id, script, seconds, view, snap, wav);
+    else if (!check_dir.empty()) code = check(a, check_dir, only);
+    else {
+        LibraryScreen lib(a);
+        std::unique_ptr<PlayScreen> play;
+        lib.opened = start;
+        a.mark("ready to draw");
+        std::vector<SDL_Gamepad*> pads;
+        int stick[2] = {};
+#ifndef __ANDROID__
+        SDL_StartTextInput(a.window);
+#endif
+        if (!show_splash) show_splash = start.empty() && !hidden;
+        auto splash = show_splash ? std::make_unique<Splash>(a.r) : nullptr;
+        uint64_t last = SDL_GetTicksNS();
+        const uint64_t begun = last;
+        // SDL tells only watchers about going to and coming from the background; these events are never in the queue.
+        // Android may also end the app any time after the first, so the game is saved right then.
+        struct Watch { static bool SDLCALL saved(void* p, SDL_Event* e) {
+            auto& play = *static_cast<std::unique_ptr<PlayScreen>*>(p);
+            if ((e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_DID_ENTER_FOREGROUND) && play) play->event(*e);
+            return true;
+        } };
+        SDL_AddEventWatch(Watch::saved, &play);
+        bool run = true, visible = true, lifted = false;
+        std::vector<std::pair<float, SDL_Event>> held;
+        std::vector<std::pair<float, Touch>> lifts;
+        std::vector<std::pair<float, int>> pad_ups;
+        SDL_Joystick* vpad = nullptr;
+        std::vector<std::string> drops; // several files dropped together arrive one by one
+        auto handle = [&](const SDL_Event& e) {
+            switch (e.type) {
+            case SDL_EVENT_QUIT: run = false; return;
+            case SDL_EVENT_SYSTEM_THEME_CHANGED: a.apply_mode(); return;
+            case SDL_EVENT_JOYSTICK_ADDED: map_unknown(e.jdevice.which); return;
+            case SDL_EVENT_GAMEPAD_ADDED: if (!SDL_GetGamepadFromID(e.gdevice.which)) if (auto* pad = SDL_OpenGamepad(e.gdevice.which)) {
+                pads.push_back(pad);
+                a.last_pad = e.gdevice.which;
+                if (a.started) a.say(std::string(SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "Controller") + " connected.");
+            } return;
+            case SDL_EVENT_GAMEPAD_REMOVED: if (auto* pad = SDL_GetGamepadFromID(e.gdevice.which)) {
+                pads.erase(std::remove(pads.begin(), pads.end(), pad), pads.end());
+                SDL_CloseGamepad(pad);
+                if (a.last_pad == e.gdevice.which) a.last_pad = 0;
+                a.say("Controller disconnected.");
+            } break;
+            case SDL_EVENT_GAMEPAD_AXIS_MOTION: { // in menus the stick works like the D-pad
+                if (play && !a.panel) break;
+                const bool x = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX;
+                if (!x && e.gaxis.axis != SDL_GAMEPAD_AXIS_LEFTY) return;
+                const int now = e.gaxis.value > 16000 ? 1 : e.gaxis.value < -16000 ? -1 : 0;
+                if (now == stick[x]) return;
+                stick[x] = now;
+                if (!now) return;
+                SDL_Event b{};
+                b.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+                b.gbutton.which = e.gaxis.which; b.gbutton.down = true;
+                b.gbutton.button = uint8_t(x ? (now > 0 ? SDL_GAMEPAD_BUTTON_DPAD_RIGHT : SDL_GAMEPAD_BUTTON_DPAD_LEFT) : (now > 0 ? SDL_GAMEPAD_BUTTON_DPAD_DOWN : SDL_GAMEPAD_BUTTON_DPAD_UP));
+                if (!a.panel_event(b)) lib.event(b);
+                return;
+            }
+            case SDL_EVENT_DROP_FILE: if (e.drop.data) drops.push_back(e.drop.data); return;
+            case SDL_EVENT_WINDOW_MINIMIZED: case SDL_EVENT_WINDOW_OCCLUDED: visible = false; break;
+            case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_EXPOSED: visible = true; break;
+            case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+                const float k = SDL_GetWindowPixelDensity(a.window);
+                a.mx = (e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.x : e.button.x) * k;
+                a.my = (e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.y : e.button.y) * k;
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) a.clicked = a.pressed = true;
+                break;
+            }
+            case SDL_EVENT_MOUSE_BUTTON_UP: a.pressed = false; break;
+            case SDL_EVENT_FINGER_DOWN: a.touch(0, e.tfinger.x * a.w, e.tfinger.y * a.h); break;
+            case SDL_EVENT_FINGER_MOTION: a.touch(1, e.tfinger.x * a.w, e.tfinger.y * a.h); break;
+            case SDL_EVENT_FINGER_UP: a.touch(2, e.tfinger.x * a.w, e.tfinger.y * a.h); lifted = true; break;
+            case SDL_EVENT_FINGER_CANCELED: a.pressed = false; lifted = true; break;
+            case SDL_EVENT_KEY_DOWN:
+                if (!play && !a.panel && !a.asks.empty() && e.key.scancode == SDL_SCANCODE_AC_BACK) { a.answer(""); return; }
+                if (!play && !a.panel && a.asks.empty() && e.key.scancode == SDL_SCANCODE_AC_BACK) { SDL_MinimizeWindow(a.window); return; }
+                if (e.key.scancode == SDL_SCANCODE_F2 && !e.key.repeat) { a.next_mode(); return; }
+                if (e.key.scancode == SDL_SCANCODE_F11) { SDL_SetWindowFullscreen(a.window, !(SDL_GetWindowFlags(a.window) & SDL_WINDOW_FULLSCREEN)); return; }
+                break;
+            }
+            if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_FOREGROUND) return; // see the watch
+            if (splash && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)) { splash->skip(); a.clicked = false; return; }
+            if (a.panel_event(e)) return;
+            if (play) play->event(e); else lib.event(e);
+        };
+        while (run) {
+            a.clicked = false;
+            if (lifted) { a.mx = a.my = -1; lifted = false; }
+            SDL_Event e;
+            // The library only needs redrawing when something happens; stay idle otherwise.
+            if (!play && !splash && !hidden && SDL_WaitEventTimeout(&e, 33)) handle(e);
+            while (run && SDL_PollEvent(&e)) handle(e);
+            if (!drops.empty()) { a.dropped(drops); drops.clear(); }
+            const float t = (SDL_GetTicksNS() - begun) / 1e9f;
+            a.started = t > 2; // controllers found at the start are nothing new
+            for (auto& [when, name] : typed) {
+                if (when < 0 || t < when) continue;
+                SDL_Event k{};
+                float cx = 0, cy = 0;
+                if (std::sscanf(name.c_str(), "click@%f,%f", &cx, &cy) == 2) {
+                    k.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                    k.button.button = SDL_BUTTON_LEFT;
+                    k.button.down = true;
+                    k.button.x = cx; k.button.y = cy;
+                    handle(k);
+                    held.push_back({t + .2f, k});
+                    when = -1;
+                    continue;
+                }
+                if (name == "away" || name == "back") { // as SDL reports it on Android
+                    SDL_Event l{};
+                    l.type = name == "away" ? SDL_EVENT_WILL_ENTER_BACKGROUND : SDL_EVENT_DID_ENTER_FOREGROUND;
+                    Watch::saved(&play, &l);
+                    when = -1;
+                    continue;
+                }
+                if (name.rfind("drop@", 0) == 0) {
+                    drops.push_back(name.substr(5));
+                    when = -1;
+                    continue;
+                }
+                if (name.rfind("pad@", 0) == 0) { // a virtual controller, through SDL's own path
+                    if (!vpad) {
+                        SDL_VirtualJoystickDesc desc;
+                        SDL_INIT_INTERFACE(&desc);
+                        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+                        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+                        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+                        vpad = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&desc));
+                        if (!vpad) SDL_Log("virtual controller: %s", SDL_GetError());
+                    }
+                    const std::string b = name.substr(4);
+                    if (b.size() > 1 && (b.back() == '+' || b.back() == '-')) { // an axis, such as lefttrigger+
+                        const int axis = SDL_GetGamepadAxisFromString(b.substr(0, b.size() - 1).c_str());
+                        SDL_SetJoystickVirtualAxis(vpad, axis, b.back() == '+' ? 32000 : -32000);
+                        pad_ups.push_back({t + .2f, -1 - axis});
+                    } else if (b == "stickright") { SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_LEFTX, 32000); pad_ups.push_back({t + .2f, -1 - SDL_GAMEPAD_AXIS_LEFTX}); }
+                    else {
+                        const int id = SDL_GetGamepadButtonFromString(b.c_str());
+                        SDL_SetJoystickVirtualButton(vpad, id, true);
+                        pad_ups.push_back({t + .2f, id});
+                    }
+                    when = -1;
+                    continue;
+                }
+                if (std::sscanf(name.c_str(), "tap2@%f,%f", &cx, &cy) == 2) { // second display
+                    second_fake_touch({0, 0, cx, cy});
+                    lifts.push_back({t + .2f, {2, 0, cx, cy}});
+                    when = -1;
+                    continue;
+                }
+                k.type = SDL_EVENT_KEY_DOWN;
+                k.key.scancode = SDL_GetScancodeFromName(name.c_str());
+                k.key.key = SDL_GetKeyFromScancode(k.key.scancode, 0, false);
+                k.key.down = true;
+                handle(k);
+                when = -1;
+                held.push_back({t + .2f, k});
+            }
+            for (auto& [until, id] : pad_ups) if (until >= 0 && t >= until) {
+                if (id < 0) SDL_SetJoystickVirtualAxis(vpad, -1 - id, 0); else SDL_SetJoystickVirtualButton(vpad, id, false);
+                until = -1;
+            }
+            for (auto& [until, l] : lifts) if (until >= 0 && t >= until) { second_fake_touch(l); until = -1; }
+            for (auto& [until, k] : held) {
+                if (until < 0 || t < until) continue;
+                if (k.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { k.type = SDL_EVENT_MOUSE_BUTTON_UP; k.button.down = false; }
+                else { k.type = SDL_EVENT_KEY_UP; k.key.down = false; }
+                handle(k);
+                until = -1;
+            }
+            const uint64_t now = SDL_GetTicksNS();
+            const float dt = (now - last) / 1e9f;
+            last = now;
+            a.run_finished();
+            const uint64_t t_jobs = SDL_GetTicksNS();
+            if (a.stall && play && int(t / 2) != int((t - dt) / 2)) SDL_Delay(uint32_t(a.stall));
+            SDL_GetRenderOutputSize(a.r, &iw, &ih);
+            a.w = float(iw); a.h = float(ih);
+            a.s = std::max(.5f, SDL_GetWindowDisplayScale(a.window));
+            SDL_SetRenderDrawColor(a.r, theme.back.r, theme.back.g, theme.back.b, 255);
+            SDL_RenderClear(a.r);
+            a.poll_second();
+            if (play) play->frame(dt); else { a.with_panel([&] { lib.frame(dt); }); lib.second_frame(); } // already loads pictures behind the start screen
+            if (splash && !splash->frame(a, dt)) splash.reset();
+            if (play && play->closed) { play.reset(); a.worker->hold(false); a.save_settings(); a.second_dirty = true; }
+            if (!lib.opened.empty() && !a.asks.empty() && !play) { a.answer(lib.opened); lib.opened.clear(); }
+            if (!lib.opened.empty()) {
+                a.notice.clear();
+                if (auto* g = a.entry(lib.opened)) { a.last_game = lib.opened; a.worker->hold(true); /* library pictures can wait */ play = std::make_unique<PlayScreen>(a, *g); SDL_SetWindowTitle(a.window, g->info->title); }
+                lib.opened.clear();
+                a.second_dirty = true;
+#ifdef __ANDROID__
+                SDL_StopTextInput(a.window);
+#endif
+            }
+            if (!play) SDL_SetWindowTitle(a.window, "Crystal32");
+            if (!snap.empty() && t > after) { if (!save_png(a.r, snap)) code = 1; if (a.dual() && !second_fake_save(snap + ".second.png")) code = 1; run = false; }
+            const uint64_t t_draw = SDL_GetTicksNS();
+            SDL_RenderPresent(a.r);
+            if (const uint64_t t_end = SDL_GetTicksNS(); a.timing && play && t_end - now > 50000000)
+                SDL_Log("slow frame at %.2f s: background results %.0f ms, drawing %.0f ms, display %.0f ms", t, (t_jobs - now) / 1e6, (t_draw - t_jobs) / 1e6, (t_end - t_draw) / 1e6);
+            if (!visible || hidden) SDL_Delay(16);
+        }
+        SDL_RemoveEventWatch(Watch::saved, &play);
+        play.reset();
+        if (!hidden) a.save_settings();
+        for (auto* p : pads) SDL_CloseGamepad(p);
+        if (vpad) SDL_CloseJoystick(vpad);
+    }
+    a.stop = true;
+    a.importer.reset();
+    a.worker.reset();
+    a.loader.reset();
+#ifdef __ANDROID__
+    android_stop();
+#endif
+    a.done.clear();
+    a.games.clear();
+    a.g.reset();
+    SDL_DestroyRenderer(a.r);
+    SDL_DestroyWindow(a.window);
+    SDL_Quit();
+    return code;
+}

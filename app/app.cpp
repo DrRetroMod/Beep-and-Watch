@@ -1,0 +1,571 @@
+#include "app.h"
+#include "platform_android.h"
+#include "../third_party/stb_image.h"
+#include "../third_party/stb_image_write.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#ifdef __APPLE__
+#include <pthread.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace ui {
+
+// --- worker ------------------------------------------------------------------
+
+Worker::Worker(bool foreground) : foreground_(foreground), t_([this] { loop(); }) {}
+Worker::~Worker() {
+    { std::lock_guard<std::mutex> l(m_); quit_ = true; jobs_.clear(); }
+    cv_.notify_all();
+    t_.join();
+}
+void Worker::post(std::function<void()> job, bool urgent) {
+    { std::lock_guard<std::mutex> l(m_); if (urgent) jobs_.push_front(std::move(job)); else jobs_.push_back(std::move(job)); }
+    cv_.notify_one();
+}
+void Worker::clear() { std::lock_guard<std::mutex> l(m_); jobs_.clear(); }
+void Worker::hold(bool on) { { std::lock_guard<std::mutex> l(m_); hold_ = on; } cv_.notify_all(); }
+void Worker::loop() {
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np(foreground_ ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, 0);
+#endif
+    for (;;) {
+        std::function<void()> job;
+        {
+            std::unique_lock<std::mutex> l(m_);
+            cv_.wait(l, [&] { return quit_ || (!hold_ && !jobs_.empty()); });
+            if (quit_) return;
+            job = std::move(jobs_.front());
+            jobs_.pop_front();
+        }
+        job();
+    }
+}
+
+// --- settings ----------------------------------------------------------------
+
+void App::load_settings() {
+    std::ifstream f(fs::u8path(pref + "settings.txt"));
+    for (std::string line; std::getline(f, line);) {
+        const auto sp = line.find(' ');
+        if (sp == std::string::npos) continue;
+        const std::string k = line.substr(0, sp), v = line.substr(sp + 1);
+        if (k == "folder") folders.push_back(v);
+        else if (k == "volume") volume = std::clamp(float(std::atof(v.c_str())), 0.f, 1.f);
+        else if (k == "ghost") ghost = std::clamp(float(std::atof(v.c_str())), 0.f, .3f);
+        else if (k == "theme" && !mode_fixed) mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System;
+        else if (k == "keys") show_keys = v == "1";
+        else if (k == "swap") swap = v == "1";
+        else if (k == "closeup") close_up = v == "1";
+        else if (k == "onescreen") one_screen = v == "1";
+        else if (k == "starts") starts = std::atoi(v.c_str());
+        else if (k == "screenonly") screen_only = v == "1";
+        else if (k == "last") last_game = v;
+        else if (k == "view") { const auto p = v.find(' '); if (p != std::string::npos) views[v.substr(0, p)] = v.substr(p + 1); }
+    }
+}
+
+void App::save_settings() {
+    std::ofstream f(fs::u8path(pref + "settings.txt"));
+    for (auto& d : folders) f << "folder " << d << "\n";
+    f << "volume " << volume << "\nghost " << ghost << "\nkeys " << (show_keys ? 1 : 0) << "\nswap " << (swap ? 1 : 0) << "\ncloseup " << (close_up ? 1 : 0) << "\nonescreen " << (one_screen ? 1 : 0) << "\nscreenonly " << (screen_only ? 1 : 0) << "\nstarts " << starts << "\nlast " << last_game << "\n";
+    if (!mode_fixed) f << "theme " << (mode == Mode::Light ? "light" : mode == Mode::Dark ? "dark" : "system") << "\n";
+    for (auto& [g, v] : views) f << "view " << g << ' ' << v << "\n";
+}
+
+// --- library data ------------------------------------------------------------
+
+void App::add_folder(const std::string& path) {
+    std::error_code ec;
+    std::string dir = path;
+    if (path.rfind("content://", 0) != 0) {
+        fs::path p = fs::u8path(path);
+        if (!fs::exists(p, ec)) { say("That folder could not be found."); return; }
+        if (!fs::is_directory(p, ec)) p = p.parent_path(); // a dropped zip: use its folder
+        dir = p.u8string();
+    }
+    if (std::find(folders.begin(), folders.end(), dir) == folders.end()) folders.push_back(dir);
+    say("Looking for games...");
+    save_settings();
+    rescan_later(games.size(), true);
+}
+
+void App::rescan_later(size_t before, bool announce) {
+    scanning = true;
+    size_t with_art = 0;
+    for (auto& e : games) with_art += !e.art.empty();
+    importer->post([this, before, announce, with_art, dirs = folders] {
+        finish([this, before, announce, with_art, found = scan(dirs)] {
+            scanning = false;
+            if (found.empty() && !announce && !games.empty()) return; // storage not ready or unplugged: keep what is known
+            set_games(found);
+            if (!announce) return;
+            size_t art = 0;
+            for (auto& e : games) art += !e.art.empty();
+            const size_t more = games.size() - std::min(before, games.size()), more_art = art - std::min(with_art, art);
+            const auto count = [](size_t n) { return std::to_string(n) + (n == 1 ? " game" : " games"); };
+            if (games.empty()) say("No supported games found in that folder. It needs MAME zips such as gnw_ball.zip.");
+            else if (more) say("Added " + count(more) + ".");
+            else if (more_art) say("Added artwork for " + count(more_art) + ".");
+            else say("No new games or artwork found in that folder.");
+        });
+    });
+}
+
+App::Found App::scan(const std::vector<std::string>& folders) {
+    Found found;
+    std::multimap<std::string, std::string> broken; // still listed, so the user learns why it will not start
+    const auto consider = [&](const std::string& path, const std::string& stem) {
+        const auto* g = gw::find_game(stem);
+        if (!g) return;
+        const auto zip = gw::Zip::open(path);
+        if (!zip) { broken.emplace(g->id, path); return; }
+        const bool layout = !gw::layout_name(*zip).empty();
+        auto& slot = layout ? found[g->id].second : found[g->id].first;
+        if (slot.empty()) slot = path;
+    };
+    const auto lower_end = [](const std::string& n, const char* e) { return n.size() > 4 && SDL_strcasecmp(n.c_str() + n.size() - 4, e) == 0; };
+    for (auto& dir : folders)
+        for (auto& f : gw::Zip::list(dir.rfind("content://", 0) == 0 ? "tree:" + dir : dir)) {
+            const auto slash = f.name.find_last_of('/');
+            const std::string file = slash == std::string::npos ? f.name : f.name.substr(slash + 1);
+            if (lower_end(file, ".zip")) consider(f.path, file.substr(0, file.size() - 4));
+            else if (lower_end(file, ".lay") && file[0] != '.' && slash != std::string::npos) { // an unpacked pack, as MAME also takes
+                const auto up = f.name.find_last_of('/', slash - 1);
+                if (auto* g = gw::find_game(f.name.substr(up == std::string::npos ? 0 : up + 1, slash - (up == std::string::npos ? 0 : up + 1))))
+                    if (auto& slot = found[g->id].second; slot.empty()) slot = f.folder;
+            }
+        }
+    for (auto& [id, path] : broken) {
+        auto& z = found[id];
+        if (z.first.empty()) z.first = path; else if (z.second.empty()) z.second = path; // likely its artwork
+    }
+    return found;
+}
+
+void App::load_index() {
+    std::ifstream f(fs::u8path(pref + "library.txt"));
+    Found found;
+    for (std::string id, rom, art; std::getline(f, id) && std::getline(f, rom) && std::getline(f, art);) found[id] = {rom, art};
+    set_games(found);
+}
+
+void App::set_games(const Found& found, bool force) {
+    if (found != known) {
+        std::ofstream f(fs::u8path(pref + "library.txt"));
+        for (auto& [id, z] : found) f << id << "\n" << z.first << "\n" << z.second << "\n";
+        known = found;
+    } else if (!games.empty() && !force) return;
+    std::error_code ec;
+    std::vector<Entry> next;
+    for (auto* g : gw::all_games()) {
+        const auto f = found.find(g->id);
+        if (f == found.end() || f->second.first.empty()) continue;
+        Entry e;
+        e.info = g; e.rom = f->second.first; e.art = art_for(g->id, f->second.second);
+        if (auto* old = entry(g->id)) {
+            if (old->rom == e.rom && old->art == e.art) { e.thumb = std::move(old->thumb); e.halo = std::move(old->halo); }
+            else fs::remove(fs::u8path(thumb_path(*g)), ec); // new files, new picture
+        }
+        next.push_back(std::move(e));
+    }
+    games = std::move(next);
+}
+
+// --- imported artwork --------------------------------------------------------
+
+std::string App::art_for(const std::string& id, const std::string& scanned) const {
+    const auto it = packs.find(id);
+    if (it == packs.end()) return scanned;
+    for (auto p = it->second.rbegin(); p != it->second.rend(); ++p) {
+        const std::string path = own_path(*p);
+        std::error_code ec;
+        if (path.find("content://") != std::string::npos || fs::exists(fs::u8path(path), ec)) return path;
+    }
+    return scanned; // moved or on an unplugged drive; the choice is kept for when it is back
+}
+
+void App::load_packs() {
+    std::ifstream f(fs::u8path(pref + "artwork.txt"));
+    std::set<std::string> used;
+    for (std::string id, p; std::getline(f, id) && std::getline(f, p);) if (gw::find_game(id)) { packs[id].push_back(p); used.insert(p); }
+    // copies left over from an import that was cut short
+    std::error_code ec;
+    for (fs::directory_iterator it(fs::u8path(pref + "art"), ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        const auto age = fs::file_time_type::clock::now() - it->last_write_time(e2);
+        if (!used.count("@art/" + it->path().filename().u8string()) && !e2 && age > std::chrono::hours(1) && it->is_regular_file(e2)) fs::remove(it->path(), e2);
+    }
+}
+
+void App::save_packs() {
+    const auto path = fs::u8path(pref + "artwork.txt"), tmp = fs::u8path(pref + "artwork.tmp");
+    std::ofstream f(tmp);
+    for (auto& [id, list] : packs) for (auto& p : list) f << id << "\n" << p << "\n";
+    f.close();
+    std::error_code ec;
+    if (f) fs::rename(tmp, path, ec);
+    if (!f || ec) SDL_Log("artwork.txt could not be saved");
+}
+
+void App::use_pack(const std::string& id, const std::string& path) {
+    auto& list = packs[id];
+    list.erase(std::remove(list.begin(), list.end(), path), list.end());
+    list.push_back(path);
+    std::error_code ec;
+    while (list.size() > 3) { // two steps back are enough; do not fill the disk
+        if (list.front().rfind("@art/", 0) == 0) fs::remove(fs::u8path(own_path(list.front())), ec);
+        list.erase(list.begin());
+    }
+}
+
+bool App::undo_art(const std::string& id) {
+    const auto it = packs.find(id);
+    if (it == packs.end() || it->second.empty()) return false;
+    const std::string p = it->second.back();
+    it->second.pop_back();
+    if (it->second.empty()) packs.erase(it);
+    save_packs();
+    set_games(known, true);
+    std::error_code ec;
+    if (p.rfind("@art/", 0) == 0) fs::remove(fs::u8path(own_path(p)), ec); // only ever the app's own copy
+    return true;
+}
+
+void App::start_import(std::vector<Source> chosen, const std::string& game) {
+    if (chosen.empty()) return;
+    importing = true;
+    say("Importing artwork...");
+    importer->post([this, chosen, game] {
+        const auto report = import_packs(chosen, pref, game, stop, [this](int n, int of) {
+            if (of > 1) finish([this, n, of] { say("Importing artwork: " + std::to_string(n + 1) + " of " + std::to_string(of)); });
+        });
+        finish([this, report] { importing = false; import_done(report); });
+    });
+}
+
+void App::import_done(const ImportReport& r) {
+    int shown = 0;
+    for (auto& i : r.added) { use_pack(i.game, i.path); }
+    if (!r.added.empty()) { save_packs(); set_games(known, true); }
+    for (auto& i : r.added) shown += entry(i.game) != nullptr;
+    auto skipped = r.skipped;
+    for (auto& u : r.unknown) {
+        if (games.empty()) skipped.push_back(u.name + ": could not tell which game it is for. Add your games first");
+        else asks.push_back(u);
+    }
+    const auto count = [](size_t n) { return std::to_string(n) + (n == 1 ? " game" : " games"); };
+    std::string text;
+    if (r.added.size() == 1 && shown) text = "Added artwork for " + std::string(gw::find_game(r.added[0].game)->title) + ".";
+    else if (shown) text = "Added artwork for " + count(shown) + ".";
+    if (const size_t later = r.added.size() - shown) text += (text.empty() ? "" : " ") + std::string("Saved artwork for ") + count(later) + (later == 1 ? " that is not in the library yet." : " that are not in the library yet.");
+    if (text.empty() && !skipped.empty()) text = "No artwork added.";
+    say(text);
+    if (skipped.empty()) return;
+    Panel p;
+    p.title = text;
+    p.lines.push_back(skipped.size() == 1 ? "Skipped:" : "Skipped " + std::to_string(skipped.size()) + ":");
+    for (size_t i = 0; i < skipped.size() && i < 6; i++) p.lines.push_back(skipped[i] + ".");
+    if (skipped.size() > 6) p.lines.push_back("and " + std::to_string(skipped.size() - 6) + " more.");
+    p.choices.push_back({"OK", [] {}});
+    message.clear(); notice.clear();
+    open_panel(std::move(p));
+}
+
+void App::answer(const std::string& game) {
+    if (asks.empty()) return;
+    const Source s = asks.front();
+    asks.pop_front();
+    if (!game.empty()) start_import({s}, game); else say("Skipped " + s.name + ".");
+}
+
+void App::dropped(const std::vector<std::string>& paths) {
+    say("Looking at what you dropped...");
+    importer->post([this, paths] {
+        std::vector<Source> art;
+        std::vector<std::string> dirs;
+        std::error_code ec;
+        for (auto& path : paths) {
+            const auto p = fs::u8path(path);
+            const std::string name = p.filename().empty() ? p.parent_path().filename().u8string() : p.filename().u8string();
+            bool roms = false;
+            if (fs::is_directory(p, ec)) {
+                for (auto& [id, z] : scan({path})) roms |= !z.first.empty();
+                if (!roms) { // no games: artwork, unless there is none of that either
+                    bool any = false;
+                    for (auto& f : gw::Zip::list(path)) {
+                        const auto e = fs::u8path(f.name).extension().u8string();
+                        if (!SDL_strcasecmp(e.c_str(), ".lay") || !SDL_strcasecmp(e.c_str(), ".7z")) any = true;
+                        else if (!any && !SDL_strcasecmp(e.c_str(), ".zip")) { const auto z = gw::Zip::open(f.path); any = !z || !gw::layout_name(*z).empty(); }
+                    }
+                    roms = !any;
+                }
+            } else if (fs::exists(p, ec) && !SDL_strcasecmp(p.extension().u8string().c_str(), ".zip")) {
+                const auto z = gw::Zip::open(path);
+                roms = z && gw::layout_name(*z).empty() && recognise(name, nullptr);
+            }
+            if (roms || !fs::exists(p, ec)) dirs.push_back(path); else art.push_back({name, path});
+        }
+        finish([this, art, dirs] {
+            for (auto& d : dirs) add_folder(d);
+            start_import(art);
+        });
+    });
+}
+
+// --- box with choices --------------------------------------------------------
+
+void App::art_panel(const Entry* playing) {
+    Panel p;
+    p.title = "Import artwork";
+    p.lines = {"Choose MAME artwork packs: .zip files, or a folder of packs. They replace the artwork in use now."};
+    p.choices.push_back({"Choose files", [this] { open_art_dialog(*this); }});
+    p.choices.push_back({"Choose a folder", [this] { open_folder_dialog(*this, true); }});
+    if (playing) if (const auto it = packs.find(playing->info->id); it != packs.end())
+        p.choices.push_back({it->second.size() > 1 ? "Back to the artwork before" : "Back to the original artwork", [this, id = std::string(playing->info->id)] {
+            if (undo_art(id)) say("Imported artwork removed.");
+        }});
+    p.choices.push_back({"Cancel", [] {}});
+    open_panel(std::move(p));
+}
+
+bool App::panel_event(const SDL_Event& e) {
+    if (!panel) return false;
+    const int n = int(panel->choices.size());
+    const auto move = [&](int d) { panel->sel = (panel->sel + d + n) % n; second_dirty = true; };
+    const auto pick = [&](int i) { const auto f = panel->choices[i].second; panel.reset(); second_dirty = true; f(); };
+    switch (e.type) {
+    case SDL_EVENT_KEY_DOWN:
+        switch (e.key.scancode) {
+        case SDL_SCANCODE_UP: move(-1); break;
+        case SDL_SCANCODE_DOWN: case SDL_SCANCODE_TAB: move(1); break;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: if (!e.key.repeat) pick(panel->sel); break;
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: pick(n - 1); break; // the last choice never does anything
+        default: break;
+        }
+        return true;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        switch (e.gbutton.button) {
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: move(-1); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: move(1); break;
+        case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: pick(panel->sel); break;
+        case SDL_GAMEPAD_BUTTON_EAST: pick(n - 1); break;
+        }
+        return true;
+    case SDL_EVENT_TEXT_INPUT: case SDL_EVENT_MOUSE_WHEEL: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: return true;
+    }
+    return false; // releases still reach the game
+}
+
+void App::with_panel(const std::function<void()>& draw) {
+    if (!panel) { draw(); return; }
+    const bool c = clicked, p = pressed;
+    const float x = mx, y = my;
+    clicked = pressed = false; mx = my = -1;
+    draw();
+    clicked = c; pressed = p; mx = x; my = y;
+    if (!panel) return;
+    g->fill({0, 0, w, h}, {theme.back.r, theme.back.g, theme.back.b, 170});
+    const float bw = std::min(460 * s, w - 32 * s), inner = bw - 48 * s, size = 16 * s, row = std::min(46 * s, (h - 100 * s) / panel->choices.size()); // a small window: closer together
+    std::vector<std::string> lines;
+    for (auto& text : panel->lines) {
+        std::istringstream words(text);
+        std::string line;
+        for (std::string word; words >> word;) {
+            if (!line.empty() && g->text_width(line + " " + word, size) > inner) { lines.push_back(line); line.clear(); }
+            line += (line.empty() ? "" : " ") + g->fit(word, size, inner);
+        }
+        lines.push_back(line);
+    }
+    const size_t room = size_t(std::max(1.f, (h - 100 * s - row * panel->choices.size()) / (22 * s)));
+    if (lines.size() > room) lines.resize(room);
+    const float bh = 76 * s + lines.size() * 22 * s + row * panel->choices.size();
+    const SDL_FRect b{(w - bw) / 2, (h - bh) / 2, bw, bh};
+    g->outline(b, 12 * s, std::max(1.f, 1.5f * s), theme.ink, theme.raised);
+    float ty = b.y + 22 * s;
+    g->text(g->fit(panel->title, 22 * s, inner, Weight::SemiBold), b.x + 24 * s, ty, 22 * s, theme.ink, Weight::SemiBold);
+    ty += 34 * s;
+    for (auto& l : lines) { g->text(l, b.x + 24 * s, ty, size, theme.ink); ty += 22 * s; }
+    ty += 8 * s;
+    int hit = -1;
+    for (int i = 0; i < int(panel->choices.size()); i++, ty += row)
+        if (button({b.x + 24 * s, ty, inner, row - 8 * s}, g->fit(panel->choices[i].first, 15 * s, inner - 16 * s, Weight::SemiBold), i == panel->sel)) hit = i;
+    if (hit >= 0) { const auto f = panel->choices[hit].second; panel.reset(); clicked = false; second_dirty = true; f(); }
+}
+
+void App::toast(float dt) {
+    if (message.empty()) return;
+    if (!scanning && !importing) message_time += dt;
+    if (message_time > 8) { message.clear(); return; }
+    const float size = 16 * s, tw = std::min(g->text_width(message, size, Weight::SemiBold), w - 72 * s);
+    const SDL_FRect b{(w - tw) / 2 - 18 * s, h - 60 * s, tw + 36 * s, 40 * s};
+    g->round(b, 10 * s, theme.ink);
+    g->text(g->fit(message, size, tw + 1, Weight::SemiBold), b.x + 18 * s, b.y + 12 * s, size, theme.back, Weight::SemiBold);
+}
+
+Entry* App::entry(const std::string& id) {
+    for (auto& e : games) if (id == e.info->id) return &e;
+    return nullptr;
+}
+
+bool App::make_thumb(GameData&& d, const std::string& file) {
+    GameView v(std::make_unique<GameData>(std::move(d)));
+    v.upload(r);
+    const int w2 = 1200, h2 = 960;
+    Texture target(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w2, h2));
+    if (!target) return false;
+    SDL_SetRenderTarget(r, target.get());
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 0);
+    SDL_RenderClear(r);
+    v.update(ghost);
+    v.draw(r, {0, 0, float(w2), float(h2)});
+    SDL_Surface* raw = SDL_RenderReadPixels(r, nullptr);
+    SDL_SetRenderTarget(r, nullptr);
+    SDL_Surface* px = raw ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : nullptr;
+    SDL_DestroySurface(raw);
+    if (!px) return false;
+    std::vector<uint8_t> half(size_t(w2 / 2) * (h2 / 2) * 4);
+    const auto* src = static_cast<const uint8_t*>(px->pixels);
+    for (int y = 0; y < h2 / 2; y++)
+        for (int x = 0; x < w2 / 2; x++)
+            for (int c = 0; c < 4; c++) {
+                const uint8_t* p = src + size_t(y) * 2 * px->pitch + x * 8 + c;
+                half[(size_t(y) * (w2 / 2) + x) * 4 + c] = uint8_t((p[0] + p[4] + p[px->pitch] + p[px->pitch + 4] + 2) / 4);
+            }
+    SDL_DestroySurface(px);
+    return stbi_write_png(file.c_str(), w2 / 2, h2 / 2, 4, half.data(), w2 / 2 * 4) != 0;
+}
+
+void App::run_finished() {
+    std::vector<std::function<void()>> now;
+    { std::lock_guard<std::mutex> l(done_m); now.swap(done); }
+    for (auto& f : now) f();
+}
+
+bool App::button(const SDL_FRect& b, const std::string& label, bool on) {
+    const bool hot = hover(b);
+    const Color inside = on ? theme.ink : hot ? theme.raised : theme.back;
+    g->outline(b, 6 * s, std::max(1.f, 1.5f * s), theme.ink, inside);
+    const float size = 15 * s;
+    g->text(label, b.x + (b.w - g->text_width(label, size, Weight::SemiBold)) / 2, b.y + (b.h - size) / 2, size, on ? theme.back : theme.ink, Weight::SemiBold);
+    return hot && clicked;
+}
+
+void App::apply_mode() {
+    const bool dark = mode == Mode::Dark || (mode == Mode::System && SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK);
+    theme = dark ? kDark : kLight;
+    second_dirty = true;
+}
+
+void App::next_mode() {
+    mode_fixed = false;
+    mode = mode == Mode::System ? Mode::Light : mode == Mode::Light ? Mode::Dark : Mode::System;
+    apply_mode();
+    save_settings();
+}
+
+// A disc (empty: light, full: dark, half: as the system) and the word for it. `width` is the room it took.
+bool App::mode_button(float right, float y, float height, float& width, bool small) {
+    const char* word = mode == Mode::Light ? "Light" : mode == Mode::Dark ? "Dark" : "Auto";
+    const float size = 15 * s, disc = 13 * s, pad = 10 * s;
+    width = pad * 2 + disc + (small ? 0 : 7 * s + g->text_width("Light", size, Weight::SemiBold));
+    const SDL_FRect b{right - width, y, width, height};
+    const bool hot = hover(b), hit = button(b, "");
+    const SDL_FRect d{b.x + pad, y + (height - disc) / 2, disc, disc};
+    const float line = std::max(1.f, 1.5f * s);
+    g->outline(d, disc / 2, line, theme.ink, mode == Mode::Dark ? theme.ink : hot ? theme.raised : theme.back);
+    if (mode == Mode::System) { // right half
+        const SDL_Rect clip{int(d.x + disc / 2), int(d.y), int(disc / 2) + 2, int(disc) + 2};
+        SDL_SetRenderClipRect(r, &clip);
+        g->round(d, disc / 2, theme.ink);
+        SDL_SetRenderClipRect(r, nullptr);
+    }
+    if (!small) g->text(word, d.x + disc + 7 * s, y + (height - size) / 2, size, theme.ink, Weight::SemiBold);
+    return hit;
+}
+
+void App::touch(int phase, float x, float y) {
+    if (phase == 0) { touch_x = x; touch_y = y; pressed = true; }
+    mx = x; my = y;
+    if (phase != 2) return;
+    pressed = false;
+    // a tap, not the end of a scroll
+    if (std::abs(x - touch_x) + std::abs(y - touch_y) < 14 * s) clicked = true;
+}
+
+void App::poll_second() {
+    const SecondInfo now = second_info();
+    if (now.generation != second.generation) second_dirty = true;
+    second = now;
+    second_events = second_touches();
+    if (!second_events.empty()) second_dirty = true;
+    if (second.w > 0 && one_screen) { // plain, once
+        second_events.clear();
+        const uint32_t look = uint32_t(theme.back.r) << 16 | uint32_t(theme.back.g) << 8 | theme.back.b;
+        if (blank_ != std::make_pair(second.generation, look)) {
+            std::vector<uint8_t> px(size_t(second.w) * second.h * 4, 255);
+            for (size_t i = 0; i < px.size(); i += 4) { px[i] = theme.back.r; px[i + 1] = theme.back.g; px[i + 2] = theme.back.b; }
+            second_present(px.data(), second.w, second.h, second.w * 4);
+            blank_ = {second.generation, look};
+        }
+    } else blank_ = {-1, 0};
+}
+
+void App::draw_second(const std::function<void()>& draw) {
+    if (!dual()) return;
+    static float px = -1, py = -1, tx = 0, ty = 0; // this display's own finger
+    static bool down = false;
+    Texture target(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, second.w, second.h));
+    if (!target) return;
+    const float w0 = w, h0 = h, s0 = s, mx0 = mx, my0 = my, tx0 = touch_x, ty0 = touch_y;
+    const bool c0 = clicked, p0 = pressed;
+    w = float(second.w); h = float(second.h); s = second.scale;
+    mx = px; my = py; touch_x = tx; touch_y = ty; pressed = down; clicked = false;
+    bool ended = false;
+    for (auto& t : second_events) if (t.id == 0) { touch(t.phase, t.x, t.y); ended = t.phase == 2; }
+    SDL_SetRenderTarget(r, target.get());
+    SDL_SetRenderDrawColor(r, theme.back.r, theme.back.g, theme.back.b, 255);
+    SDL_RenderClear(r);
+    second_dirty = ended; // draw once more without the finger
+    draw();
+    SDL_Surface* raw = SDL_RenderReadPixels(r, nullptr);
+    SDL_SetRenderTarget(r, nullptr);
+    SDL_Surface* rgba = raw && raw->format != SDL_PIXELFORMAT_RGBA32 ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : raw;
+    if (rgba) second_present(static_cast<const uint8_t*>(rgba->pixels), rgba->w, rgba->h, rgba->pitch);
+    if (rgba != raw) SDL_DestroySurface(rgba);
+    SDL_DestroySurface(raw);
+    if (ended) mx = my = -1;
+    px = mx; py = my; tx = touch_x; ty = touch_y; down = pressed;
+    w = w0; h = h0; s = s0; mx = mx0; my = my0; touch_x = tx0; touch_y = ty0; clicked = c0; pressed = p0;
+}
+
+#ifdef __ANDROID__
+void open_folder_dialog(App&, bool artwork) { android_pick_folder(artwork); }
+void open_art_dialog(App&) { android_pick_art(); }
+#else
+static void SDLCALL folder_chosen(void* user, const char* const* list, int) {
+    auto* a = static_cast<App*>(user);
+    if (!list) { a->finish([a, e = std::string(SDL_GetError())] { a->say("Could not open the folder picker: " + e); }); return; }
+    if (!*list) return; // cancelled
+    a->finish([a, p = std::string(*list)] { a->add_folder(p); });
+}
+static void SDLCALL art_chosen(void* user, const char* const* list, int) {
+    auto* a = static_cast<App*>(user);
+    if (!list) { a->finish([a, e = std::string(SDL_GetError())] { a->say("Could not open the file picker: " + e); }); return; }
+    std::vector<Source> chosen;
+    for (; *list; list++) chosen.push_back({fs::u8path(*list).filename().u8string(), *list});
+    a->finish([a, chosen] { a->start_import(chosen); });
+}
+void open_folder_dialog(App& a, bool artwork) { SDL_ShowOpenFolderDialog(artwork ? art_chosen : folder_chosen, &a, a.window, nullptr, false); }
+void open_art_dialog(App& a) {
+    static const SDL_DialogFileFilter kinds[] = {{"Artwork packs", "zip;lay;7z"}};
+    SDL_ShowOpenFileDialog(art_chosen, &a, a.window, kinds, 1, nullptr, true);
+}
+#endif
+
+} // namespace ui

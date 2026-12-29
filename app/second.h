@@ -1,0 +1,19 @@
+// The other display of a dual-screen device. The picture is drawn with the normal
+// renderer, read back, and handed over only when it changes; LCD games change a few
+// times a second, so this stays cheap and avoids sharing a GPU context across windows.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ui {
+struct Touch { int phase, id; float x, y; };            // phase: 0 down, 1 move, 2 up
+struct SecondInfo { int w = 0, h = 0; float scale = 1; int generation = 0; }; // w == 0: none
+
+SecondInfo second_info();
+void second_present(const uint8_t* rgba, int w, int h, int pitch);
+std::vector<Touch> second_touches();
+void second_fake(int w, int h, float scale);            // desktop testing
+void second_fake_touch(Touch t);
+bool second_fake_save(const std::string& png);
+} // namespace ui

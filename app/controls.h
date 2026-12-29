@@ -1,0 +1,46 @@
+// Which keys and controller buttons do what. Standard bindings for every game; the user can change
+// them for all games or for one.
+#pragma once
+#include "../core/machine.h"
+#include <SDL3/SDL.h>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace ui {
+
+// A slot is something that can be bound: a game action (gw::Action), or one of the app's own.
+// Games for two players at once have separate keys for each: +100 for player 1, +200 for player 2.
+constexpr int kSlotLibrary = 90, kSlotOptions = 91;
+enum Device { kKeys, kPad };
+
+// Controller sources: SDL_GamepadButton as it is, and each direction of each axis from kAxis on.
+constexpr int kAxis = 100;
+constexpr int axis_source(int axis, bool positive) { return kAxis + axis * 2 + positive; }
+
+bool two_player(const gw::GameInfo& g);
+int slot_of(const gw::GameInfo& g, const gw::InputDef& in);    // -1: not for playing
+std::vector<int> slots_of(const gw::GameInfo& g);              // the game's own, in the order to show them
+std::string slot_name(const gw::GameInfo& g, int slot);
+
+struct Controls {
+    std::vector<int> get(const std::string& game, Device d, int slot) const;
+    bool bound(const gw::GameInfo& g, Device d, int slot, int source) const;
+    // `source` becomes the only binding of `slot`. Whatever had it before gets the old binding instead when it
+    // would be left with nothing. Returns the name of that slot, if any.
+    std::string assign(const gw::GameInfo& g, bool only_this, Device d, int slot, int source);
+    void reset(const std::string& game); // "": all games
+    bool own(const std::string& game) const { return table_[0].count(game) || table_[1].count(game); }
+    void load(const std::string& file);
+    void save(const std::string& file) const;
+private:
+    static int key(Device d, int slot) { return d == kPad ? slot % 100 : slot; } // both controllers work alike
+    std::map<std::string, std::map<int, std::vector<int>>> table_[2]; // game ("": all) -> slot -> sources
+};
+
+std::string source_name(Device d, int source, SDL_Gamepad* pad = nullptr);
+
+// Controllers SDL has no layout for get a usual one, so they work at once.
+void map_unknown(SDL_JoystickID id);
+
+} // namespace ui

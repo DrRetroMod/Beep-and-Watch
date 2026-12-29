@@ -1,0 +1,252 @@
+package app.crystal32;
+
+import android.provider.OpenableColumns;
+import android.content.ClipData;
+import android.app.Activity;
+import android.app.Presentation;
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.database.Cursor;
+import android.hardware.display.DisplayManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
+import android.util.Log;
+import android.view.Display;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowManager;
+import java.util.ArrayList;
+import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLControllerManager;
+
+/** SDL draws on the display the app was opened on; the other one, if any, gets a Presentation. */
+public class GwActivity extends SDLActivity implements DisplayManager.DisplayListener {
+    private static final String TAG = "Crystal32";
+    private static final int PICK_FOLDER = 4201, PICK_ART = 4202, PICK_ART_FOLDER = 4203;
+    private static GwActivity self;
+    private DisplayManager displays;
+    private Second second;
+    private boolean started;
+
+    static native void nativeInit();
+    static native void nativeSecond(Surface surface, float density);
+    static native void nativeTouch(int phase, int id, float x, float y);
+    static native void nativeFolder(String uri);
+    static native void nativeArt(String[] namesAndUris);
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (mBrokenLibraries) return;
+        self = this;
+        nativeInit();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        displays = getSystemService(DisplayManager.class);
+        displays.registerDisplayListener(this, null);
+    }
+
+    /** Debug builds only: `am start ... --ez timing true` logs the state of the sound. */
+    @Override
+    protected String[] getArguments() {
+        boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        return debug && getIntent() != null && getIntent().getBooleanExtra("timing", false) ? new String[] {"--timing"} : new String[0];
+    }
+
+    @Override
+    protected void onStart() { super.onStart(); started = true; updateSecond(); }
+
+    @Override
+    protected void onStop() { started = false; updateSecond(); super.onStop(); }
+
+    @Override
+    protected void onDestroy() {
+        if (displays != null) displays.unregisterDisplayListener(this);
+        if (self == this) self = null;
+        super.onDestroy();
+    }
+
+    @Override public void onDisplayAdded(int id) { updateSecond(); }
+    @Override public void onDisplayRemoved(int id) { updateSecond(); }
+    @Override public void onDisplayChanged(int id) { updateSecond(); }
+
+    private void updateSecond() {
+        if (displays == null) return;
+        Display want = null;
+        if (started) {
+            // Never assume an id: devices differ on which panel is the main one.
+            int own = getWindowManager().getDefaultDisplay().getDisplayId();
+            for (Display d : displays.getDisplays()) {
+                if (d.getDisplayId() == own || (d.getFlags() & Display.FLAG_PRIVATE) != 0 || d.getState() == Display.STATE_OFF) continue;
+                want = d;
+                break;
+            }
+        }
+        if (second != null && (want == null || second.getDisplay().getDisplayId() != want.getDisplayId() || !second.isShowing())) {
+            second.dismiss();
+            second = null;
+        }
+        if (want != null && second == null) {
+            try {
+                second = new Second(want);
+                second.show();
+            } catch (WindowManager.InvalidDisplayException e) {
+                Log.w(TAG, "second display went away", e);
+                second = null;
+            }
+        }
+    }
+
+    private class Second extends Presentation implements SurfaceHolder.Callback {
+        private SurfaceView view;
+
+        Second(Display d) { super(GwActivity.this, d); }
+
+        @Override
+        protected void onCreate(Bundle state) {
+            super.onCreate(state);
+            setCancelable(false);
+            view = new SurfaceView(getContext());
+            view.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
+            view.getHolder().addCallback(this);
+            view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            setContentView(view);
+        }
+
+        @Override public void surfaceCreated(SurfaceHolder h) { }
+        @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int hgt) { nativeSecond(h.getSurface(), getResources().getDisplayMetrics().density); }
+        @Override public void surfaceDestroyed(SurfaceHolder h) { nativeSecond(null, 1); }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked(), i = e.getActionIndex();
+            switch (a) {
+                case MotionEvent.ACTION_DOWN: case MotionEvent.ACTION_POINTER_DOWN:
+                    nativeTouch(0, e.getPointerId(i), e.getX(i), e.getY(i)); break;
+                case MotionEvent.ACTION_MOVE:
+                    for (int p = 0; p < e.getPointerCount(); p++) nativeTouch(1, e.getPointerId(p), e.getX(p), e.getY(p));
+                    break;
+                case MotionEvent.ACTION_UP: case MotionEvent.ACTION_POINTER_UP:
+                    nativeTouch(2, e.getPointerId(i), e.getX(i), e.getY(i)); break;
+                case MotionEvent.ACTION_CANCEL:
+                    for (int p = 0; p < e.getPointerCount(); p++) nativeTouch(2, e.getPointerId(p), -1, -1);
+                    break;
+            }
+            return true;
+        }
+
+        // A touch here moves key focus to this display, so pass the buttons and sticks on to SDL.
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent e) {
+            int k = e.getKeyCode();
+            if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_VOLUME_MUTE) return super.dispatchKeyEvent(e);
+            return SDLActivity.handleKeyEvent(view, k, e, null) || super.dispatchKeyEvent(e);
+        }
+
+        @Override
+        public boolean dispatchGenericMotionEvent(MotionEvent e) {
+            if (SDLControllerManager.isDeviceSDLJoystick(e.getDeviceId())) return SDLControllerManager.handleJoystickMotionEvent(e);
+            return super.dispatchGenericMotionEvent(e);
+        }
+    }
+
+    // --- choosing and reading the user's folder ---
+
+    static void pickFolder(boolean artwork) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        pick(i, artwork ? PICK_ART_FOLDER : PICK_FOLDER);
+    }
+
+    static void pickArt() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*"); // providers disagree on the type of a .zip
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        pick(i, PICK_ART);
+    }
+
+    private static void pick(Intent i, int request) {
+        final GwActivity a = self;
+        if (a == null) return;
+        a.runOnUiThread(() -> { try { a.startActivityForResult(i, request); } catch (Exception e) { Log.e(TAG, "no file picker", e); } });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != PICK_FOLDER && request != PICK_ART && request != PICK_ART_FOLDER) { super.onActivityResult(request, result, data); return; }
+        if (result != Activity.RESULT_OK || data == null) return;
+        if (request == PICK_ART) {
+            ArrayList<Uri> uris = new ArrayList<>();
+            ClipData many = data.getClipData();
+            if (many != null) for (int n = 0; n < many.getItemCount(); n++) uris.add(many.getItemAt(n).getUri());
+            else if (data.getData() != null) uris.add(data.getData());
+            String[] out = new String[uris.size() * 2];
+            for (int n = 0; n < uris.size(); n++) { out[n * 2] = displayName(uris.get(n)); out[n * 2 + 1] = uris.get(n).toString(); }
+            nativeArt(out);
+            return;
+        }
+        Uri tree = data.getData();
+        if (tree == null) return;
+        try { getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (SecurityException e) { Log.w(TAG, "folder access will not outlast this run", e); }
+        if (request == PICK_FOLDER) nativeFolder(tree.toString());
+        else nativeArt(new String[] {displayName(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))), "tree:" + tree});
+    }
+
+    private String displayName(Uri u) {
+        try (Cursor c = getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (Exception e) { Log.w(TAG, "no name for " + u, e); }
+        String last = u.getLastPathSegment();
+        return last == null ? "file" : last;
+    }
+
+    /** Every file below the folder: path below it, URI, URI of the folder it is in, and so on. */
+    static String[] listFiles(String tree) {
+        ArrayList<String> out = new ArrayList<>();
+        GwActivity a = self;
+        if (a != null) {
+            Uri t = Uri.parse(tree);
+            // a folder further down is named as a document inside the tree the user allowed
+            try { walk(a.getContentResolver(), t, DocumentsContract.isDocumentUri(a, t) ? DocumentsContract.getDocumentId(t) : DocumentsContract.getTreeDocumentId(t), "", 0, out); }
+            catch (Exception e) { Log.w(TAG, "cannot read " + tree, e); }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private static void walk(ContentResolver r, Uri tree, String doc, String path, int depth, ArrayList<String> out) {
+        ArrayList<String[]> folders = new ArrayList<>();
+        String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE};
+        String here = DocumentsContract.buildDocumentUriUsingTree(tree, doc).toString();
+        try (Cursor c = r.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc), cols, null, null, null)) {
+            while (c != null && c.moveToNext() && out.size() < 60000) {
+                String id = c.getString(0), name = c.getString(1);
+                if (name == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) { folders.add(new String[] {id, path + name + "/"}); continue; }
+                out.add(path + name);
+                out.add(DocumentsContract.buildDocumentUriUsingTree(tree, id).toString());
+                out.add(here);
+            }
+        }
+        if (depth < 5) for (String[] f : folders) walk(r, tree, f[0], f[1], depth + 1, out);
+    }
+
+    static int openUri(String uri) {
+        GwActivity a = self;
+        if (a == null) return -1;
+        try (ParcelFileDescriptor p = a.getContentResolver().openFileDescriptor(Uri.parse(uri), "r")) {
+            return p == null ? -1 : p.detachFd();
+        } catch (Exception e) {
+            Log.w(TAG, "cannot open " + uri, e);
+            return -1;
+        }
+    }
+}
