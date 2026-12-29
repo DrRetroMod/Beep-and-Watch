@@ -1,0 +1,104 @@
+# Builds the Windows and Linux apps and checks that they start.
+# Game files cannot be kept here, so the 56-game check (--check) has to be run on your own computer.
+name: Windows and Linux
+
+on:
+  push:
+    branches: [main, windows-linux-builds]
+    paths-ignore: ['**.md', 'android/**', 'assets/*.svg']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what SDL needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ninja-build xvfb imagemagick \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev \
+            libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev libwayland-dev libdecor-0-dev
+      - name: Build
+        run: |
+          cmake -S . -B build/linux -G Ninja
+          cmake --build build/linux --target crystal32 gw-controls-test
+      - name: Controls test
+        run: build/linux/gw-controls-test
+      - name: Start without a window
+        run: |
+          mkdir -p out
+          build/linux/Crystal32 --data "out/dätä 1" --size 1180x800 --after 5 --snap out/welcome.png
+          build/linux/Crystal32 --data "out/dätä 1" --size 1180x800 --theme dark --after 5 --snap out/dark.png
+          test -s out/welcome.png && test -s out/dark.png && test -d "out/dätä 1/states"
+      - name: Start in a real window
+        run: |
+          cat > out/window.sh <<'S'
+          build/linux/Crystal32 --data out/window & app=$!
+          sleep 8
+          import -window root out/window.png
+          kill -0 $app && kill $app
+          S
+          xvfb-run -a -s "-screen 0 1280x900x24" bash -e out/window.sh
+      - name: Libraries it needs
+        run: ldd build/linux/Crystal32
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux-pictures, path: out/*.png, retention-days: 7 }
+      - name: Pack
+        run: |
+          mkdir Crystal32 && cp build/linux/Crystal32 README.md assets/icon.png Crystal32/
+          cp third_party/LICENSES.md Crystal32/LICENSES.md && strip Crystal32/Crystal32
+          tar czf Crystal32-linux-x64.tar.gz Crystal32
+      - uses: actions/upload-artifact@v4
+        with: { name: Crystal32-linux-x64, path: Crystal32-linux-x64.tar.gz, retention-days: 14 }
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build/windows -A x64
+          cmake --build build/windows --config Release --target crystal32 gw-controls-test --parallel
+      - name: Controls test
+        run: build/windows/Release/gw-controls-test.exe
+      - name: Start without a window
+        run: |
+          mkdir out | Out-Null
+          foreach ($t in 'light', 'dark') {
+            $p = Start-Process build/windows/Release/Crystal32.exe -PassThru -Wait -ArgumentList '--data', "`"out/d$([char]0xe4)ta 1`"", '--theme', $t, '--size', '1180x800', '--after', '5', '--snap', "out/$t.png"
+            if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+            if (!(Test-Path "out/$t.png")) { throw "no picture" }
+          }
+          if (!(Test-Path "out/d$([char]0xe4)ta 1/states")) { throw "data folder has the wrong name" }
+      - name: Start in a real window
+        run: |
+          $p = Start-Process build/windows/Release/Crystal32.exe -PassThru -ArgumentList '--data', 'out/window'
+          Start-Sleep 8
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+          $i.Save("$pwd/out/window.png")
+          if ($p.HasExited) { throw "the app closed by itself, exit code $($p.ExitCode)" }
+          Stop-Process $p
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-pictures, path: out/*.png, retention-days: 7 }
+      - name: Pack
+        run: |
+          mkdir Crystal32 | Out-Null
+          Copy-Item build/windows/Release/Crystal32.exe, README.md, third_party/LICENSES.md Crystal32
+      - uses: actions/upload-artifact@v4
+        with: { name: Crystal32-windows-x64, path: Crystal32, retention-days: 14 }
