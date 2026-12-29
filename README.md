@@ -26,7 +26,7 @@ Crystal32 plays LCD handheld games of the 1980s the way the real units did. It e
 |---|---|
 | Mac (Apple and Intel, macOS 11 or later) | Works |
 | Android 8 or later, one or two screens | Works on a virtual device with two screens; not yet tried on a real AYN Thor |
-| Windows, Linux | The code is meant to build there, but this has not been tried |
+| Windows 10 or later, Linux (64-bit Intel/AMD) | Builds and starts, checked on GitHub; no game has been played there yet |
 | iOS | Not started |
 
 ## Getting started
@@ -102,9 +102,25 @@ cd android
 
 Copy `android/app/build/outputs/apk/debug/app-debug.apk` to the device and open it there, or use `adb install -r`.
 
-### Windows and Linux (not tried yet)
+### Windows and Linux
 
-The same two `cmake` commands with another folder name. On Linux, SDL needs the usual X11, Wayland and sound development packages.
+GitHub builds both after every change: open **Actions**, choose the newest run and download the app under **Artifacts**.
+
+To build it yourself on Windows, with Visual Studio 2022 and CMake:
+
+```
+cmake -S . -B build/windows -A x64
+cmake --build build/windows --config Release --target crystal32
+```
+
+On Linux, install the packages listed in `.github/workflows/build.yml`, then:
+
+```
+cmake -S . -B build/linux -G Ninja
+cmake --build build/linux --target crystal32
+```
+
+Each app is one file and needs nothing else installed. The Windows app is not signed, so Windows may warn before the first start.
 
 ## Checking
 
