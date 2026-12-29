@@ -382,6 +382,10 @@ int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetAppMetadata("Crystal32", "0.1", "app.crystal32");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) { std::fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+    if (SDL_Rect room; !hidden && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &room)) { // small screens: leave space for the title bar and frame
+        ww = std::min(ww, std::max(480, room.w - 24));
+        wh = std::min(wh, std::max(420, room.h - 48));
+    }
     if (!SDL_CreateWindowAndRenderer("Crystal32", ww, wh, kWindowFlags, &a.window, &a.r)) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
