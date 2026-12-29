@@ -162,9 +162,9 @@ python3 tests/mame_trace.py MAME ROMDIR build/mac/gw-trace [game ...] -s 30 -j 2
 
 ## Credits and licences
 
-Crystal32's own code is under the [MIT licence](LICENSE). The chip emulation in `core/` and the files in `third_party/` keep their own licences, and so does the Barlow font.
+Copyright (c) 2026 DrRetroMod. All rights reserved. You can read the code and use the app for free, but ask before you reuse, change or share either: see [LICENSE](LICENSE). The chip emulation in `core/`, the files in `third_party/` and the Barlow font keep their own licences.
 
-**Artwork is not covered.** Artwork packs for the devices belong to the people who made them, and their terms apply.
+**Artwork is not covered.** Artwork packs for the devices belong to the people who made them. Ask them before you use it.
 
 The chip emulation is derived from MAME (BSD-3-Clause; hap, Igor, Henrik Algestam and others). The app also uses SDL, pugixml, nanosvg, stb and the Barlow font. All notices: [third_party/LICENSES.md](third_party/LICENSES.md). How it works: [docs/DESIGN.md](docs/DESIGN.md).
 

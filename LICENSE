@@ -1,21 +1,20 @@
-MIT License
+Crystal32
+Copyright (c) 2026 DrRetroMod. All rights reserved.
 
-Copyright (c) 2026 DrRetroMod
+You may read this source code, and you may download the Crystal32 app from its
+official releases and use it free of charge.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+You may not copy, change, share or sell the source code or the app, in whole or
+in part, or use them in another project, without written permission from
+DrRetroMod.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Not covered by this notice:
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+- The files in core/, which are derived from MAME, and everything in
+  third_party/. They keep their own licences, listed in third_party/LICENSES.md.
+- The Barlow font files, which are under the licence in assets/Barlow-OFL.txt.
+- Artwork of the devices. It belongs to the people who made it. Nothing here
+  gives permission to use it; ask its makers.
+
+The software is provided "as is", without warranty of any kind. The author is
+not liable for any damage that comes from using it.
