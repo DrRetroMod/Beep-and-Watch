@@ -104,10 +104,11 @@ void Runner::advance(int ticks) {
             auto& q = queue_[i];
             if (q.empty()) continue;
             if (m.ticks() >= next_[i]) {
-                m.set_input(int(i), q.front());
-                if (recording_) changes_.push_back({int(i), q.front(), m.ticks()});
+                const bool down = q.front();
+                m.set_input(int(i), down);
+                if (recording_) changes_.push_back({int(i), down, m.ticks()});
                 q.pop_front();
-                next_[i] = m.ticks() + kMinPress;
+                next_[i] = m.ticks() + uint64_t(down ? min_press(m.info().inputs[i].action) : kMinRelease);
             }
             if (!q.empty()) n = int(std::min<uint64_t>(uint64_t(n), next_[i] - m.ticks()));
         }
@@ -116,7 +117,7 @@ void Runner::advance(int ticks) {
     }
 }
 
-void Runner::sound(double queued) {
+void Runner::sound(double queued, bool back) {
     const float v = volume, gain = .35f * v * v;
     samples_.resize(levels_.size());
     float loudest = 0;
@@ -128,7 +129,7 @@ void Runner::sound(double queued) {
         loudest = std::max(loudest, std::fabs(dc_out_));
     }
     stats_.peak = std::max(stats_.peak, loudest * gain);
-    if (queued > target_ + .025 && loudest < .001f) return; // sound cards start late: shorten a silence rather than lag behind
+    if (queued > target_ + .025 && (back || loudest < .001f)) return; // sound cards start late: shorten a silence, or the moment of coming back, rather than lag behind
     if (tap_) std::fwrite(samples_.data(), 4, samples_.size(), tap_);
     SDL_PutAudioStreamData(audio_, samples_.data(), int(samples_.size() * 4));
 }
@@ -202,7 +203,7 @@ void Runner::loop() {
         levels_.clear();
         advance(n);
         l.unlock();
-        if (audio_) { sound(queued); if (timing_) report(queued, dt); }
+        if (audio_) { sound(queued, now < settled); if (timing_) report(queued, dt); }
         l.lock();
         wake_.wait_for(l, std::chrono::milliseconds(4), [&] { return quit_ || paused_; });
     }

@@ -30,14 +30,17 @@ public:
     // For tests: every press and release as the machine got it, from the first call on.
     struct Change { int input; bool down; uint64_t tick; };
     std::vector<Change> changes();
-    static constexpr int kMinPress = gw::Machine::kTickRate / 30; // games look at their buttons many times in this
+    // How long a press lasts at least, in ticks. An idle unit sleeps and looks at Game A, Game B and Time only now and then
+    // (gw-runner-test measures it); during a game the buttons are read more often.
+    static constexpr int min_press(gw::Action a) { return a >= gw::Action::GameA && a <= gw::Action::Alarm ? gw::Machine::kTickRate / 4 : gw::Machine::kTickRate / 15; }
+    static constexpr int kMinRelease = gw::Machine::kTickRate / 30;
     std::atomic<float> volume{.7f};
     const std::string& sound_error() const { return sound_error_; }
 
 private:
     void loop();
     void advance(int ticks);              // the machine, applying queued presses on the way
-    void sound(double queued);            // sends what advance() produced
+    void sound(double queued, bool back); // sends what advance() produced; `back`: just returned from a pause
     void restart_sound();                 // after a gap that was not the sound card's fault
     void report(double queued, double dt);
     static void SDLCALL wanted(void* self, SDL_AudioStream*, int additional, int total);

@@ -47,6 +47,32 @@ int main(int argc, char** argv) {
         const auto raw = idle->save();
         state.insert(state.end(), raw.begin(), raw.end());
 
+        // The shortest press must start a game, whenever it comes: just switched on, and showing the time
+        auto on = fresh();
+        on->run(32768 * 4);
+        for (const auto* from : {on.get(), idle.get()}) for (Action a : {Action::GameA, Action::GameB}) {
+            const int button = find(*g, a);
+            if (button < 0) continue;
+            const auto play = [&](int length, int wait) { // the LCD every 1/32 s
+                auto m = fresh();
+                m->restore(from->save());
+                m->run(wait);
+                std::vector<bool> lcd;
+                m->set_input(button, length > 0);
+                m->run(length); m->set_input(button, false); m->run(8192 * 2 - length);
+                for (int t = 0; t < 64; t++) {
+                    m->run(1024);
+                    for (int x = 0; x < gw::Machine::kMaxRows; x++) for (int y = 0; y < gw::Machine::kMaxCols; y++) for (int z = 0; z < 4; z++) lcd.push_back(m->segment_on(x, z, y) || m->segment_on(x, y % 4, z));
+                }
+                return lcd;
+            };
+            for (int i = 0; i < 8; i++) {
+                const int wait = i * 4233;
+                const auto nothing = play(0, wait);
+                if (play(16384, wait) != nothing) expect(play(Runner::min_press(a), wait) != nothing, id.c_str(), a == Action::GameA ? "a quick tap on Game A" : "a quick tap on Game B");
+            }
+        }
+
         std::vector<uint8_t> saved;
         {
             Runner r(fresh(), state, false, nullptr);
@@ -66,7 +92,7 @@ int main(int argc, char** argv) {
             bool order = c.size() == 4, length = order;
             for (size_t i = 0; i < c.size(); i++) {
                 order &= c[i].input == start && c[i].down == (i % 2 == 0);
-                if (i) length &= c[i].tick - c[i - 1].tick >= uint64_t(Runner::kMinPress);
+                if (i) length &= c[i].tick - c[i - 1].tick >= uint64_t(c[i - 1].down ? Runner::min_press(Action::GameA) : Runner::kMinRelease);
             }
             expect(order, id.c_str(), "two quick taps stay two");
             expect(length, id.c_str(), "each press and each release lasts long enough");
@@ -97,7 +123,9 @@ int main(int argc, char** argv) {
             nap(300);
             const auto s0 = r.sound_state();
             for (int i = 0; i < 6; i++) { r.pause(true); nap(i == 5 ? 4200 : 250); r.pause(false); nap(250); }
-            const auto s1 = r.sound_state();
+            auto s1 = r.sound_state();
+            for (int i = 0; i < 40; i++) { nap(10); s1.reserve += r.sound_state().reserve; } // it goes up and down with every block the card takes
+            s1.reserve /= 41;
             std::printf("%s: reserve %.0f -> %.0f ms, wanted %.0f -> %.0f ms, starved %d -> %d\n", id.c_str(), s0.reserve * 1000, s1.reserve * 1000, s0.target * 1000, s1.target * 1000, s0.starved, s1.starved);
             expect(s1.starved == s0.starved && s1.target == s0.target, id.c_str(), "pauses are not starvation");
             expect(s1.reserve > .01 && s1.reserve < s1.target + .04, id.c_str(), "sound reserve after pauses");
