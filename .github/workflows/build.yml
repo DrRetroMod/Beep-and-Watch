@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install what SDL needs
         run: |
           sudo apt-get update -q
@@ -51,7 +51,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x900x24" bash -e out/window.sh
       - name: Libraries it needs
         run: ldd build/linux/Crystal32
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with: { name: linux-pictures, path: out/*.png, retention-days: 7 }
       - name: Pack
@@ -59,14 +59,14 @@ jobs:
           mkdir Crystal32 && cp build/linux/Crystal32 README.md assets/icon.png Crystal32/
           cp third_party/LICENSES.md Crystal32/LICENSES.md && strip Crystal32/Crystal32
           tar czf Crystal32-linux-x64.tar.gz Crystal32
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: Crystal32-linux-x64, path: Crystal32-linux-x64.tar.gz, retention-days: 14 }
 
   windows:
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build
         run: |
           cmake -S . -B build/windows -A x64
@@ -93,12 +93,12 @@ jobs:
           $i.Save("$pwd/out/window.png")
           if ($p.HasExited) { throw "the app closed by itself, exit code $($p.ExitCode)" }
           Stop-Process $p
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with: { name: windows-pictures, path: out/*.png, retention-days: 7 }
       - name: Pack
         run: |
           mkdir Crystal32 | Out-Null
           Copy-Item build/windows/Release/Crystal32.exe, README.md, third_party/LICENSES.md Crystal32
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: Crystal32-windows-x64, path: Crystal32, retention-days: 14 }
