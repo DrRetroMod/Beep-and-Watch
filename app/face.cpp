@@ -355,7 +355,7 @@ void Face::find_middles(SDL_Renderer* r, GameView& v) {
             const SDL_FPoint c{h.box.x + h.box.w / 2, h.box.y + h.box.h / 2};
             const auto px = v.read(r, {c.x - side / 2, c.y - side / 2, side, side}, n, n);
             if (px.empty()) continue;
-            constexpr int turns = 32;
+            static constexpr int turns = 32; // static: the lambda below needs it as a constant, and MSVC insists
             float cs[turns], sn[turns];
             for (int i = 0; i < turns; i++) { cs[i] = std::cos(i * 6.2831853f / turns); sn[i] = std::sin(i * 6.2831853f / turns); }
             const auto rate = [&](float x, float y) {
