@@ -22,15 +22,17 @@ constexpr int axis_source(int axis, bool positive) { return kAxis + axis * 2 + p
 bool two_player(const gw::GameInfo& g);
 int slot_of(const gw::GameInfo& g, const gw::InputDef& in);    // -1: not for playing
 std::vector<int> slots_of(const gw::GameInfo& g);              // the game's own, in the order to show them
+std::vector<int> general_slots();                               // of all games together
 std::string pad_name(const gw::GameInfo& g); // what is printed at its direction buttons
 std::string slot_name(const gw::GameInfo& g, int slot);
 
 struct Controls {
     std::vector<int> get(const std::string& game, Device d, int slot) const;
+    std::vector<int> usual(Device d, int slot) const; // in games without anything of their own
     bool bound(const gw::GameInfo& g, Device d, int slot, int source) const;
     std::map<int, std::vector<int>> all(const gw::GameInfo& g, Device d) const; // slot -> sources, never one source twice
     // `source` becomes the only binding of `slot`. Whatever had it before keeps its others, or gets a free one.
-    // Returns the name of that slot, if any.
+    // Returns the name of that slot, if any. A game without a name (""): all games.
     std::string assign(const gw::GameInfo& g, bool only_this, Device d, int slot, int source);
     void reset(const std::string& game); // "": all games
     bool own(const std::string& game) const { return table_[0].count(game) || table_[1].count(game); }

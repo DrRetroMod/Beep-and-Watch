@@ -39,7 +39,78 @@ GameView* PlayScreen::unit_view() const { return shown_device_ ? v_.get() : unit
 // Whether the pictures of the unit are needed for the buttons, though it is not shown itself.
 bool PlayScreen::pieces_wanted() const {
     if (a_.touch_look == App::TouchLook::Plain || shown_device_) return false;
-    return (kind() == 0 && layout().beside == App::Beside::Buttons) || touch_needed(false);
+    return controller_display() || touch_needed(false) || (kind() == 1 && a_.touch_look == App::TouchLook::Unit);
+}
+
+// The display, or part of it, as the face of the unit. False: these pictures do not have what it takes, or the look is another one.
+bool PlayScreen::face(SDL_FRect area, bool buttons, bool sides, const std::vector<SDL_FRect>& holes, const std::vector<SDL_FRect>& keep) {
+    auto* v = unit_view();
+    if (a_.touch_look != App::TouchLook::Unit || !v || unit_busy_) return false;
+    const float dpi = names_dpi();
+    Face::Want w;
+    w.area = {std::round(area.x), std::round(area.y), std::floor(area.w), std::floor(area.h)};
+    w.mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s;
+    w.buttons = buttons;
+    w.sides = sides;
+    w.holes = holes;
+    w.keep = keep;
+    std::string key = std::to_string(v->data->view) + " " + std::to_string(w.mm) + std::to_string(buttons) + std::to_string(sides) + std::to_string(shown_device_);
+    const auto add = [&](const SDL_FRect& b) { for (float f : {b.x, b.y, b.w, b.h}) key += " " + std::to_string(int(std::lround(f))); };
+    add(w.area);
+    for (auto& h : holes) add(h);
+    key += "k";
+    for (auto& k : keep) add(k);
+    if (face_no_.count(key)) return false;
+    if (key != face_key_) {
+        face_key_ = key;
+        face_ok_ = face_.plan(a_.r, *v, w, face_rest_) && face_.paint(a_.r, *v, sides && !shown_device_ ? lcds(face_rest_) : holes);
+        a_.mark("controller made");
+    }
+    if (!face_ok_) { if (face_no_.size() > 40) face_no_.clear(); face_no_.insert(key); face_key_.clear(); return false; }
+    chips_.clear();
+    piece_hits_ = face_.hits;
+    pad_menu_on_ = a_.dual() ? 1 : 0;
+    pad_menu_ = face_.menu;
+    face_.draw(*a_.g, *v);
+    return true;
+}
+
+// The app's own button, where the face of the unit has it.
+void PlayScreen::corner_menu(SDL_FRect all, bool draw) {
+    const float dpi = names_dpi(), mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s, line = std::max(1.f, .34f * mm);
+    const SDL_FRect b{std::round(all.x + 2 * mm), std::round(all.y + 2 * mm), 8.6f * mm, 5.8f * mm};
+    pad_menu_on_ = a_.dual() ? 1 : 0;
+    pad_menu_ = {b.x - 1.7f * mm, b.y - 1.7f * mm, b.w + 3.4f * mm, b.h + 3.4f * mm};
+    if (!draw) return;
+    a_.g->outline(b, b.h / 2, line, theme.ink, theme.back);
+    for (int i : {-1, 0, 1}) a_.g->round({b.x + b.w / 2 - 1.6f * mm, b.y + b.h / 2 + i * 1.15f * mm - line / 2, 3.2f * mm, line}, line / 2, theme.ink);
+}
+
+void PlayScreen::controller(SDL_FRect all, SDL_FRect area) {
+    chips_on_ = a_.dual() ? 1 : 0;
+    if (face(all, true, false, {})) return;
+    chips_.clear();
+    piece_hits_.clear();
+    const bool on_face = face(all, false, false, {}); // at least the colour of the unit
+    if (!on_face) corner_menu(all, true);
+    if ((pieces_wanted() && !unit_) || (!on_face && pieces(area, false))) return; // or their pictures are on the way
+    const auto plain = [&] {
+        chips_.clear();
+        const float row = std::min(52 * a_.s, area.h * .3f), gap = 20 * a_.s, w = (area.w - gap) / 2;
+        touch_buttons({area.x, area.y, w, area.h - row}, {area.x + w + gap, area.y, w, area.h - row}, {area.x, area.y + area.h - row, area.w, row});
+    };
+    measuring_ = true;
+    plain();
+    measuring_ = false;
+    if (std::any_of(chips_.begin(), chips_.end(), [&](const auto& c) { return SDL_HasRectIntersectionFloat(&c.first, &pad_menu_); })) { const float y = pad_menu_.y + pad_menu_.h; area.h -= y - area.y; area.y = y; }
+    plain();
+}
+
+std::string PlayScreen::sizes() const {
+    std::string r;
+    if (piece_hits_.empty() || face_.sizes.empty()) return "no device controller";
+    for (auto& s : face_.sizes) { char t[80]; std::snprintf(t, sizeof t, "%s%s %.1f", r.empty() ? "" : ", ", slot_name(*game_.info, slot_of(*game_.info, game_.info->inputs[s.input])).c_str(), s.w); r += t; }
+    return r;
 }
 
 // Finds a place for the pieces in `area`. With `sides` it is the whole display, and the game goes between the pieces: `area` becomes
@@ -75,7 +146,7 @@ std::vector<PlayScreen::Piece> PlayScreen::place_pieces(SDL_FRect& area, bool pa
     float k = 0, ks = 0;
     if (sides) {
         const auto &l = thumbs.plates[0].cut, &rr = thumbs.plates[1].cut;
-        const float top = std::max(a.y, menu_box().y + menu_box().h + 6 * a_.s) - a.y; // the menu button is above the left piece
+        const float top = std::max(a.y, pad_menu_.y + pad_menu_.h) - a.y; // the menu button is above the left piece
         const bool column = small.plates.size() == 1 && std::fabs(small.plates[0].middle - .5f) > .15f;
         const bool on_left = column && small.plates[0].middle < .5f;
         const float need = (panels ? 8.f : 9.f) * mm / thumbs.pitch * std::max(l.w, rr.w); // as wide as it takes to play well
@@ -144,10 +215,10 @@ bool PlayScreen::pieces(SDL_FRect& a, bool sides) {
         return r;
     };
     auto r = place();
-    // The menu button is on the display with the window, which the pieces may have when the displays are swapped
-    const auto menu = menu_box();
-    if (menu_stays() && !sides && (!a_.dual() || a_.swapped(kind())) && std::any_of(r.begin(), r.end(), [&](const Piece& p) { return SDL_HasRectIntersectionFloat(&p.box, &menu); })) {
-        const float y = menu.y + menu.h + 6 * a_.s;
+    const float dpi = names_dpi(), mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s, near = 1.5f * mm; // a small button takes the finger a little outside its picture
+    const SDL_FRect menu{pad_menu_.x, pad_menu_.y, pad_menu_.w + near, pad_menu_.h + near};
+    if (!sides && std::any_of(r.begin(), r.end(), [&](const Piece& p) { return SDL_HasRectIntersectionFloat(&p.box, &menu); })) {
+        const float y = menu.y + menu.h;
         a.h -= y - a.y;
         a.y = y;
         r = place();
@@ -155,7 +226,6 @@ bool PlayScreen::pieces(SDL_FRect& a, bool sides) {
     if (r.empty()) return false;
     auto* v = unit_view();
     const auto all = v->places();
-    const float dpi = names_dpi(), mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s;
     for (auto& p : r) {
         v->draw_plate(*a_.g, p.box, p.cut, std::min(2.2f * mm, std::min(p.box.w, p.box.h) * .09f), theme.back);
         const float k = p.box.w / p.cut.w;
@@ -175,10 +245,17 @@ std::string PlayScreen::touch_test() {
     const auto& info = *game_.info;
     std::string bad;
     const bool window = !a_.dual() || (chips_on_ == 1) == a_.swapped(kind());
-    const auto menu = menu_box();
-    if (menu_stays() && window) for (auto& h : piece_hits_) if (SDL_HasRectIntersectionFloat(&h.box, &menu)) bad += " [the menu button is on a button]";
-    if (menu_stays() && window) for (auto& [b, n] : chips_) if (SDL_HasRectIntersectionFloat(&b, &menu)) bad += " [the menu button is on a button]";
-    std::string look = piece_hits_.empty() ? chips_.empty() ? "nothing" : "plain" : "pieces";
+    const auto menu = pad_menu_on_ >= 0 ? pad_menu_ : menu_box();
+    if (pad_menu_on_ >= 0) { // it opens the menu, and no button is on it
+        for (auto& h : piece_hits_) if (SDL_HasRectIntersectionFloat(&h.box, &menu)) bad += " [the menu button is on a button]";
+        for (auto& [b, n] : chips_) if (SDL_HasRectIntersectionFloat(&b, &menu)) bad += " [the menu button is on a button]";
+        pointer(window ? 1 : 601, menu.x + menu.w / 2, menu.y + menu.h / 2, true);
+        if (!menu_.open) bad += " [the menu button does nothing]";
+        menu_.open = false;
+        release_all();
+    } else if (menu_stays() && window) for (auto& h : piece_hits_) if (SDL_HasRectIntersectionFloat(&h.box, &menu)) bad += " [the menu button is on a button]";
+    if (menu_stays() && window && pad_menu_on_ < 0) for (auto& [b, n] : chips_) if (SDL_HasRectIntersectionFloat(&b, &menu)) bad += " [the menu button is on a button]";
+    std::string look = piece_hits_.empty() ? chips_.empty() ? "nothing" : "plain" : !face_.sizes.empty() ? "face" : "pieces";
     const int id = window ? 1 : 601;
     const float dpi = names_dpi(), mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s;
     float play = 1e9f, minor_ = 1e9f;

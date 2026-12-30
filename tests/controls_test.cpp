@@ -67,6 +67,25 @@ int main() {
             if (!only) for (auto* h : gw::all_games()) { const auto other = doubled(t, *h); expect(other.empty(), std::string(g->id) + " changed for all games: " + other); }
         }
     }
+    // for all games at once, without a game (the library's settings): it arrives in every game that has it, never a double, never something lost
+    static const gw::GameInfo none = [] { gw::GameInfo g{}; g.id = g.title = ""; return g; }();
+    for (Device d : {kKeys, kPad}) {
+        const auto slots = general_slots();
+        for (int s : slots) for (int o : slots) {
+            const auto v = Controls().usual(d, o);
+            if (s == o || v.empty()) continue;
+            Controls t;
+            t.assign(none, false, d, s, v[0]);
+            expect(t.usual(d, s) == std::vector<int>{v[0]}, slot_name(none, s) + ": shown for all games");
+            for (auto* h : gw::all_games()) {
+                const auto has = slots_of(*h);
+                if (std::find(has.begin(), has.end(), s) != has.end()) expect(t.bound(*h, d, s, v[0]), std::string(h->id) + ": " + slot_name(*h, s) + " for all games did not arrive");
+                const auto twice = doubled(t, *h);
+                expect(twice.empty(), slot_name(none, s) + " for all games: " + twice);
+                if (!Controls().get(h->id, d, s).empty()) for (int x : has) if (!Controls().get(h->id, d, x).empty()) expect(!t.get(h->id, d, x).empty(), std::string(h->id) + ": " + slot_name(*h, x) + " left without");
+            }
+        }
+    }
     c.assign(kong, false, kPad, jump, axis_source(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true));
     c.assign(ball, true, kKeys, left, SDL_SCANCODE_J);
     expect(c.bound(kong, kKeys, left, SDL_SCANCODE_LEFT) && c.bound(ball, kKeys, left, SDL_SCANCODE_J), "one game only");

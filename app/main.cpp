@@ -374,6 +374,7 @@ int main(int argc, char** argv) {
         else if (o == "--second") { int sw = 0, sh = 0; float k = 1; if (std::sscanf(next().c_str(), "%dx%d@%f", &sw, &sh, &k) >= 2) second_fake(sw, sh, k); }
         else if (o == "--scale") ui_scale = float(std::atof(next().c_str())); // as if the display had this one
         else if (o == "--touch") a.as_touch = true;
+        else if (o == "--back-key") a.back_key = true;
         else if (o == "--timing") a.timing = true;
         else if (o == "--theme") { const auto v = next(); a.mode_fixed = true; a.mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System; }
         else if (o == "--stall") a.stall = std::atoi(next().c_str());
@@ -393,7 +394,9 @@ int main(int argc, char** argv) {
         else if (o == "--wav") wav = next();
         else if (o.rfind("gnw_", 0) == 0) only.push_back(o);
     }
+#ifndef __ANDROID__ // there the display may be known already, with its own size
     if (const auto two = second_info(); two.w > 0) second_sizes({ww, wh, 0, 0, ui_scale > 0 ? ui_scale : 1}, {two.w, two.h, 0, 0, two.scale}, "AYN Thor"); // simulated: the real sizes of a Thor if the resolutions are its own
+#endif
     const bool art_job = !imports.empty() || !undo.empty() || all_views;
     const bool hidden = art_job || !snap.empty() || !check_dir.empty() || !render_id.empty();
     if (hidden) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"), SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
@@ -517,18 +520,20 @@ int main(int argc, char** argv) {
             case SDL_EVENT_GAMEPAD_ADDED: if (!SDL_GetGamepadFromID(e.gdevice.which)) if (auto* pad = SDL_OpenGamepad(e.gdevice.which)) {
                 pads.push_back(pad);
 #ifndef GW_IOS // it may report one that nobody holds: wait until it is used
+                if (!App::real_pad(e.gdevice.which)) return;
                 a.last_pad = e.gdevice.which;
 #endif
                 if (a.started) a.say(std::string(SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "Controller") + " connected.");
             } return;
             case SDL_EVENT_GAMEPAD_REMOVED: if (auto* pad = SDL_GetGamepadFromID(e.gdevice.which)) {
+                const bool real = App::real_pad(e.gdevice.which);
                 pads.erase(std::remove(pads.begin(), pads.end(), pad), pads.end());
                 SDL_CloseGamepad(pad);
                 if (a.last_pad == e.gdevice.which) a.last_pad = 0;
-                a.say("Controller disconnected.");
+                if (real) a.say("Controller disconnected.");
             } break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION: { // in menus the stick works like the D-pad
-                if (play && !a.panel) break;
+                if ((play || lib.editing()) && !a.panel) break;
                 const bool x = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX;
                 if (!x && e.gaxis.axis != SDL_GAMEPAD_AXIS_LEFTY) return;
                 const int now = e.gaxis.value > 16000 ? 1 : e.gaxis.value < -16000 ? -1 : 0;
@@ -554,13 +559,13 @@ int main(int argc, char** argv) {
                 break;
             }
             case SDL_EVENT_MOUSE_BUTTON_UP: a.pressed = false; break;
-            case SDL_EVENT_FINGER_DOWN: a.touch(0, e.tfinger.x * a.w, e.tfinger.y * a.h); break;
+            case SDL_EVENT_FINGER_DOWN: if (a.last_pad && !App::real_pad(a.last_pad)) a.last_pad = 0; a.touch(0, e.tfinger.x * a.w, e.tfinger.y * a.h); break;
             case SDL_EVENT_FINGER_MOTION: a.touch(1, e.tfinger.x * a.w, e.tfinger.y * a.h); break;
             case SDL_EVENT_FINGER_UP: a.touch(2, e.tfinger.x * a.w, e.tfinger.y * a.h); lifted = true; break;
             case SDL_EVENT_FINGER_CANCELED: a.pressed = false; lifted = true; break;
             case SDL_EVENT_KEY_DOWN:
                 if (!play && !a.panel && !a.asks.empty() && e.key.scancode == SDL_SCANCODE_AC_BACK) { a.answer(""); return; }
-                if (!play && !a.panel && a.asks.empty() && e.key.scancode == SDL_SCANCODE_AC_BACK) { SDL_MinimizeWindow(a.window); return; }
+                if (!play && !a.panel && a.asks.empty() && !lib.settings_open() && e.key.scancode == SDL_SCANCODE_AC_BACK) { SDL_MinimizeWindow(a.window); return; }
                 if (e.key.scancode == SDL_SCANCODE_F2 && !e.key.repeat) { a.next_mode(); return; }
                 if (e.key.scancode == SDL_SCANCODE_F11) { SDL_SetWindowFullscreen(a.window, !(SDL_GetWindowFlags(a.window) & SDL_WINDOW_FULLSCREEN)); return; }
                 break;
@@ -612,6 +617,7 @@ int main(int argc, char** argv) {
                     when = -1;
                     continue;
                 }
+                if (name == "sizes") { std::printf("%s: %s\n", start.c_str(), play ? play->sizes().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "touchtest") { std::printf("%s: %s\n", start.c_str(), play ? play->touch_test().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name.rfind("drop@", 0) == 0) {
                     drops.push_back(name.substr(5));

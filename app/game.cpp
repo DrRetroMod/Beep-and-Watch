@@ -6,13 +6,14 @@
 namespace ui {
 namespace {
 #include "hotspots.inc"
+#include "shells.inc"
 #include "cuts.inc"
+}
 
 // Whether a list as in cuts.inc names this game; an empty one is for all.
 bool named(const char* games, const char* id) {
     const std::string all = " " + std::string(games) + " ";
     return !*games || all.find(" " + std::string(std::strncmp(id, "gnw_", 4) ? id : id + 4) + " ") != std::string::npos;
-}
 }
 
 bool is_screen_view(const gw::View& v) {
@@ -295,7 +296,7 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
     bool pictures = false;
     for (auto& it : v.items) pictures |= !it.image.empty();
     for (auto& it : v.items) {
-        if (it.screen < 0 || !pictures) continue;
+        if (it.screen < 0 || !pictures || only_) continue;
         const float m = std::max(it.bounds.w, it.bounds.h) * .02f;
         const SDL_FRect box{ox + (it.bounds.x - m) * k, oy + (it.bounds.y - m) * k, (it.bounds.w + 2 * m) * k, (it.bounds.h + 2 * m) * k};
         SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
@@ -315,9 +316,10 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
             const int cx = it.flip_x ? x.fw - x.x - x.w : x.x, cy = it.flip_y ? x.fh - x.y - x.h : x.y;
             dst = {dst.x + dst.w * cx / x.fw, dst.y + dst.h * cy / x.fh, dst.w * x.w / x.fw, dst.h * x.h / x.fh};
         }
+        if (only_ && it.port < 0) continue; // just what is held
         if (blank_ && it.screen >= 0) t = nullptr;
         if (it.port >= 0) {
-            if (!from_->shown_.pressed(it.port, it.mask)) continue;
+            if (still_ || !from_->shown_.pressed(it.port, it.mask)) continue;
         }
         const SDL_BlendMode mode = it.blend == gw::Blend::None ? SDL_BLENDMODE_NONE : it.blend == gw::Blend::Multiply ? SDL_BLENDMODE_MOD
                                  : it.blend == gw::Blend::Add ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND;
@@ -378,14 +380,64 @@ std::vector<HitArea> GameView::places() const {
     return r;
 }
 
+const gw::RectF* GameView::unit_box() const {
+    for (auto& spot : kHotspots) {
+        if (std::strcmp(spot.game, data->info->id)) continue;
+        for (auto& it : data->views[data->view].items) if (it.image == spot.image && tex_.count(it.image)) return &it.bounds;
+    }
+    return nullptr;
+}
+
+float GameView::detail(const gw::RectF& where) const {
+    float most = 0;
+    for (auto& it : data->views[data->view].items) {
+        const auto f = it.image.empty() || it.port >= 0 ? tex_.end() : tex_.find(it.image);
+        if (f == tex_.end() || it.bounds.w <= 0 || where.x + where.w / 2 < it.bounds.x || where.x + where.w / 2 > it.bounds.x + it.bounds.w || where.y + where.h / 2 < it.bounds.y || where.y + where.h / 2 > it.bounds.y + it.bounds.h) continue;
+        most = std::max(most, f->second.fw / it.bounds.w);
+    }
+    return most;
+}
+
+std::vector<uint8_t> GameView::read(SDL_Renderer* r, const gw::RectF& region, int w, int h) {
+    Texture target(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h));
+    if (!target) return {};
+    SDL_Texture* before = SDL_GetRenderTarget(r);
+    SDL_SetRenderTarget(r, target.get());
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+    SDL_RenderClear(r);
+    const Color rim = edge;
+    edge.a = 0;
+    still_ = true;
+    draw_part(r, {0, 0, float(w), float(h)}, region, false);
+    still_ = false;
+    edge = rim;
+    SDL_Surface* raw = SDL_RenderReadPixels(r, nullptr);
+    SDL_SetRenderTarget(r, before);
+    SDL_Surface* px = raw ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : nullptr;
+    SDL_DestroySurface(raw);
+    std::vector<uint8_t> out;
+    if (px && px->w == w && px->h == h) {
+        out.resize(size_t(w) * h * 4);
+        for (int y = 0; y < h; y++) std::memcpy(&out[size_t(y) * w * 4], static_cast<const uint8_t*>(px->pixels) + y * px->pitch, size_t(w) * 4);
+    }
+    SDL_DestroySurface(px);
+    return out;
+}
+
+void GameView::draw_pressed(Gfx& g, SDL_FRect box, const gw::RectF& cut) {
+    const auto keep = hits_;
+    const Color rim = edge;
+    edge.a = 0;
+    only_ = true;
+    draw_part(g.sdl(), box, cut, true);
+    only_ = false;
+    edge = rim;
+    hits_ = keep;
+}
+
 std::vector<Plate> GameView::plates(bool panels) const {
     const auto& info = *data->info;
-    // The picture that the fractions are of
-    const gw::RectF* unit = nullptr;
-    for (auto& spot : kHotspots) {
-        if (unit || std::strcmp(spot.game, info.id)) continue;
-        for (auto& it : data->views[data->view].items) if (!unit && it.image == spot.image && tex_.count(it.image)) unit = &it.bounds;
-    }
+    const gw::RectF* unit = unit_box();
     if (!unit || unit->h <= 0) return {};
     const auto all = places();
     std::vector<bool> on(info.input_count);

@@ -33,6 +33,46 @@ std::vector<int> LibraryScreen::visible() const {
 }
 
 void LibraryScreen::event(const SDL_Event& e) {
+    if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) { // only while controls are changed; otherwise the stick arrives as the D-pad
+        for (const bool positive : {false, true}) {
+            const int src = axis_source(e.gaxis.axis, positive), v = positive ? e.gaxis.value : -int(e.gaxis.value);
+            const bool was = pushed_.count(src) > 0, on = v > (was ? 9000 : 16000);
+            if (on == was) continue;
+            if (!on) { pushed_.erase(src); continue; }
+            pushed_.insert(src);
+            if (edit_.open) edit_.press(kPad, src, e.gaxis.which);
+            a_.redraw();
+        }
+        return;
+    }
+    if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) a_.last_pad = e.gbutton.which;
+    if (edit_.open) {
+        edit_.event(e);
+        if (!edit_.open) a_.redraw();
+        return;
+    }
+    if (open_) {
+        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) settings_event(e.gbutton.button);
+        if (e.type == SDL_EVENT_MOUSE_WHEEL) list_.scroll -= e.wheel.y * 30 * a_.s;
+        if (e.type == SDL_EVENT_KEY_DOWN) switch (e.key.scancode) {
+        case SDL_SCANCODE_UP: settings_event(SDL_GAMEPAD_BUTTON_DPAD_UP); break;
+        case SDL_SCANCODE_DOWN: case SDL_SCANCODE_TAB: settings_event(SDL_GAMEPAD_BUTTON_DPAD_DOWN); break;
+        case SDL_SCANCODE_LEFT: settings_event(SDL_GAMEPAD_BUTTON_DPAD_LEFT); break;
+        case SDL_SCANCODE_RIGHT: settings_event(SDL_GAMEPAD_BUTTON_DPAD_RIGHT); break;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: if (!e.key.repeat) settings_event(SDL_GAMEPAD_BUTTON_SOUTH); break;
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: if (!e.key.repeat) settings_event(SDL_GAMEPAD_BUTTON_EAST); break;
+        default: break;
+        }
+        return;
+    }
+    const auto settings = [&] { open_ = true; head_ = false; go(Page::Main); };
+    if (head_ || a_.games.empty()) { // the button at the top
+        const int k = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? e.gbutton.button : e.type == SDL_EVENT_KEY_DOWN ? e.key.scancode == SDL_SCANCODE_UP ? SDL_GAMEPAD_BUTTON_DPAD_UP : e.key.scancode == SDL_SCANCODE_DOWN || e.key.scancode == SDL_SCANCODE_LEFT || e.key.scancode == SDL_SCANCODE_RIGHT ? SDL_GAMEPAD_BUTTON_DPAD_DOWN : e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER ? SDL_GAMEPAD_BUTTON_SOUTH : -1 : -1;
+        if (head_ && (k == SDL_GAMEPAD_BUTTON_SOUTH || k == SDL_GAMEPAD_BUTTON_START)) { settings(); return; }
+        if (k == SDL_GAMEPAD_BUTTON_DPAD_DOWN || k == SDL_GAMEPAD_BUTTON_DPAD_LEFT || k == SDL_GAMEPAD_BUTTON_DPAD_RIGHT || k == SDL_GAMEPAD_BUTTON_EAST) { head_ = false; return; }
+        if (k == SDL_GAMEPAD_BUTTON_DPAD_UP) { head_ = true; return; }
+        if (e.type == SDL_EVENT_TEXT_INPUT) head_ = false;
+    }
     const int count = int(visible().size());
     auto move = [&](int d) { if (count) { sel_ = std::clamp(sel_ + d, 0, count - 1); reveal_ = true; } };
     auto open = [&] { if (a_.games.empty()) { if (!a_.scanning) open_folder_dialog(a_); return; } const auto v = visible(); if (sel_ < int(v.size())) opened = a_.games[v[sel_]].info->id; };
@@ -53,7 +93,7 @@ void LibraryScreen::event(const SDL_Event& e) {
         switch (e.key.key) {
         case SDLK_LEFT: move(-1); break;
         case SDLK_RIGHT: move(1); break;
-        case SDLK_UP: move(sel_ >= cols_ ? -cols_ : 0); break;
+        case SDLK_UP: if (sel_ >= cols_) move(-cols_); else head_ = a_.asks.empty(); break;
         case SDLK_DOWN: move(cols_); break;
         case SDLK_PAGEUP: move(-cols_ * 3); break;
         case SDLK_PAGEDOWN: move(cols_ * 3); break;
@@ -70,7 +110,8 @@ void LibraryScreen::event(const SDL_Event& e) {
         switch (e.gbutton.button) {
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT: move(-1); break;
         case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: move(1); break;
-        case SDL_GAMEPAD_BUTTON_DPAD_UP: move(sel_ >= cols_ ? -cols_ : 0); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: if (sel_ >= cols_) move(-cols_); else head_ = a_.asks.empty(); break;
+        case SDL_GAMEPAD_BUTTON_BACK: if (a_.asks.empty()) settings(); break;
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: move(cols_); break;
         case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: open(); break;
         }
@@ -93,18 +134,32 @@ void LibraryScreen::welcome() {
 #ifndef GW_MOBILE
     centre("You can also drop a folder onto this window.", y + 208 * s, 15 * s, theme.soft, Weight::Medium);
 #endif
-    float mw = 0;
-    if (a_.mode_button(a_.w - 20 * s, 20 * s, 36 * s, mw)) a_.next_mode();
+    const float sw = 100 * s;
+    if (a_.button({a_.w - 20 * s - sw, 20 * s, sw, 36 * s}, "Settings", head_)) { a_.clicked = false; open_ = true; head_ = false; go(Page::Main); list_.shut = a_.pressed; }
     if (!a_.message.empty()) centre(a_.message, y + 240 * s, 16 * s, theme.alert, Weight::SemiBold);
 }
 
 bool LibraryScreen::tick(float dt) {
-    bool news = scroll_ != target_ || reveal_ || (a_.dual() && a_.second_dirty);
+    bool news = edit_.tick(dt) || scroll_ != target_ || reveal_ || (a_.dual() && a_.second_dirty);
     if (!a_.message.empty() && !a_.games.empty() && !a_.scanning && !a_.importing && (a_.message_time += dt) > 8) { a_.message.clear(); news = true; }
     return news;
 }
 
 void LibraryScreen::frame(float dt) {
+    if (!a_.asks.empty()) open_ = edit_.open = false; // first say which game that artwork is for
+    if (edit_.open) { a_.g->fill({0, 0, a_.w, a_.h}, theme.back); edit_.frame(); if (!edit_.open) { list_.shut = true; a_.redraw(); } return; }
+    if (!open_) { library_frame(dt); if (open_) a_.redraw(); return; }
+    const bool c = a_.clicked, p = a_.pressed;
+    const float x = a_.mx, y = a_.my;
+    a_.clicked = a_.pressed = false; a_.mx = a_.my = -1;
+    library_frame(dt);
+    a_.clicked = c; a_.pressed = p; a_.mx = x; a_.my = y;
+    a_.g->fill({0, 0, a_.w, a_.h}, {theme.back.r, theme.back.g, theme.back.b, 170});
+    settings_frame();
+    a_.toast();
+}
+
+void LibraryScreen::library_frame(float dt) {
     auto& g = *a_.g;
     const float s = a_.s;
     if (a_.games.empty() && a_.scanning) {
@@ -164,7 +219,7 @@ void LibraryScreen::frame(float dt) {
         if (card.y > a_.h || card.y + card.h < head) continue;
         all &= e.thumb || e.thumb_failed;
         const bool hot = a_.hover(card) && a_.my > head;
-        if (i == sel_) g.outline(card, 10 * s, 2 * s, theme.ink, theme.raised);
+        if (i == sel_ && !head_) g.outline(card, 10 * s, 2 * s, theme.ink, theme.raised);
         else if (hot) g.round(card, 10 * s, theme.raised);
         if (hot && a_.clicked) { sel_ = i; opened = e.info->id; }
         if (e.thumb) {
@@ -192,7 +247,6 @@ void LibraryScreen::frame(float dt) {
     // header, over the scrolled cards
     g.fill({0, 0, a_.w, head}, theme.back);
     g.fill({pad, head - 1.5f * s, a_.w - 2 * pad, 1.5f * s}, theme.ink);
-    const bool slim = a_.w < 800 * s;
     float x = pad;
     if (a_.w > 620 * s) x += g.text("Crystal32", pad, 20 * s, 30 * s, theme.ink, Weight::SemiBold) + 16 * s;
     if (!a_.asks.empty()) { // which game is this pack for?
@@ -203,12 +257,9 @@ void LibraryScreen::frame(float dt) {
         return;
     }
     const std::string info = std::to_string(list.size()) + (list.size() == 1 ? " game" : " games");
-    const float bw = (slim ? 58 : 110) * s, iw = (slim ? 78 : 134) * s, sw = std::min(230 * s, a_.w * .27f), right = a_.w - pad;
-    if (a_.button({right - bw, 20 * s, bw, 36 * s}, slim ? "Add" : "Add folder")) { a_.message.clear(); open_folder_dialog(a_); }
-    if (a_.button({right - bw - 10 * s - iw, 20 * s, iw, 36 * s}, slim ? "Artwork" : "Import artwork")) a_.art_panel(nullptr);
-    float mw = 0;
-    if (a_.mode_button(right - bw - iw - 20 * s, 20 * s, 36 * s, mw)) a_.next_mode();
-    const SDL_FRect box{right - bw - iw - mw - 34 * s - sw, 20 * s, sw, 36 * s};
+    const float bw = 100 * s, right = a_.w - pad, sw = std::min(a_.w > 620 * s ? 230 * s : a_.w, right - bw - 14 * s - x);
+    if (a_.button({right - bw, 20 * s, bw, 36 * s}, "Settings", head_)) { a_.clicked = false; a_.message.clear(); open_ = true; head_ = false; go(Page::Main); list_.shut = a_.pressed; }
+    const SDL_FRect box{right - bw - 14 * s - sw, 20 * s, sw, 36 * s};
     if (box.x - x > 70 * s) g.text(info, x, 31 * s, 16 * s, theme.soft);
     g.round(box, 6 * s, theme.sunken);
     if (a_.hover(box) && a_.clicked) SDL_StartTextInput(a_.window); // brings up the on-screen keyboard
@@ -243,7 +294,7 @@ void LibraryScreen::second_frame() {
         const float bw = 120 * s, left = 24 * s, y = a_.h - foot;
         g.text(g.fit(e->info->title, 26 * s, a_.w - bw - 3 * left, Weight::SemiBold), left, y + 14 * s, 26 * s, theme.ink, Weight::SemiBold);
         g.text(e->error.empty() ? std::to_string(e->info->year) : g.fit(e->error, 16 * s, a_.w - bw - 3 * left), left, y + 48 * s, 16 * s, e->error.empty() ? theme.soft : theme.alert);
-        if (a_.button({a_.w - left - bw, y + 18 * s, bw, 48 * s}, a_.asks.empty() ? "Play" : "Use", true)) opened = e->info->id;
+        if (a_.button({a_.w - left - bw, y + 18 * s, bw, 48 * s}, a_.asks.empty() ? "Play" : "Use", true) && !settings_open()) opened = e->info->id;
     });
 }
 

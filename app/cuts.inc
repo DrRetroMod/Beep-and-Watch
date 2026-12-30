@@ -4,7 +4,6 @@
 // PanelL and PanelR: everything beside the LCD; units with their controls under the LCD have one PanelL or two halves.
 // The first entry of a kind that names the game counts; "" is every other game of the same shell. `shape`: width / height of the picture.
 struct CutSpot { float shape; const char* games; Cut kind; float x0, y0, x1, y1; };
-constexpr float kWide = 2611.f / 1579, kGold = 2227.f / 1500, kFold = 1767.f / 2199, kPair = 2068.f / 1146, kCrystal = 3273.f / 1398, kPanorama = 2548.f / 3625, kSuper = 997.f / 2094, kTable = 634.f / 1011;
 static const CutSpot kCuts[] = {
     // Wide Screen and New Wide Screen
     {kWide, "fireatk manhole egg mmouse", Cut::Left, .019f, .574f, .190f, .940f}, {kWide, "fireatk manhole egg mmouse", Cut::Right, .810f, .574f, .981f, .940f},

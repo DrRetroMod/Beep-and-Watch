@@ -49,10 +49,25 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
         if (mBrokenLibraries) return;
         self = this;
         nativeInit();
+        mSurface.setDefaultFocusHighlightEnabled(false); // Android would lay a light veil over the whole picture once keys are used
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         displays = getSystemService(DisplayManager.class);
         displays.registerDisplayListener(this, null);
     }
+
+    /**
+     * Back is for the app's menu. SDL would take the Back of a device with buttons of its own for the Select of a controller, which is Game B.
+     * It gets one press and one release, however long it is held.
+     */
+    private static boolean back(KeyEvent e) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_BACK || mBrokenLibraries) return false;
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) onNativeKeyDown(KeyEvent.KEYCODE_BACK);
+        else if (e.getAction() == KeyEvent.ACTION_UP) onNativeKeyUp(KeyEvent.KEYCODE_BACK);
+        return true;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) { return back(e) || super.dispatchKeyEvent(e); }
 
     /** Debug builds only: `am start ... --ez timing true` logs the state of the sound. */
     @Override
@@ -125,6 +140,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
             super.onCreate(state);
             setCancelable(false);
             view = new SurfaceView(getContext());
+            view.setDefaultFocusHighlightEnabled(false);
             view.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
             view.getHolder().addCallback(this);
             view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -158,6 +174,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
         // A touch here moves key focus to this display, so pass the buttons and sticks on to SDL.
         @Override
         public boolean dispatchKeyEvent(KeyEvent e) {
+            if (back(e)) return true;
             int k = e.getKeyCode();
             if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_VOLUME_MUTE) return super.dispatchKeyEvent(e);
             return SDLActivity.handleKeyEvent(view, k, e, null) || super.dispatchKeyEvent(e);

@@ -65,6 +65,10 @@ public:
     // The pieces that hold every button needed to play: one for each thumb and the small ones, or what is beside the LCD.
     // Empty if this artwork does not have them all.
     std::vector<Plate> plates(bool panels) const;
+    const gw::RectF* unit_box() const; // the picture that the tables of areas are about, or null
+    float detail(const gw::RectF& where) const; // pixels the artwork has there per view unit
+    std::vector<uint8_t> read(SDL_Renderer* r, const gw::RectF& region, int w, int h); // that part as pixels (RGBA), with nothing pressed
+    void draw_pressed(Gfx& g, SDL_FRect box, const gw::RectF& cut); // only what is held, over a picture of this part
     void draw_plate(Gfx& g, SDL_FRect box, const gw::RectF& cut, float radius, Color around);
     bool has_button_art() const; // does this view have on-unit buttons to press?
 
@@ -75,6 +79,7 @@ private:
     std::vector<HitArea> hits_;
     std::vector<Opening> openings_;
     bool blank_ = false;          // measure(): LCDs as plain light areas
+    bool still_ = false, only_ = false; // draw(): nothing pressed; nothing but what is pressed
     bool exact_ = false;          // draw(): `area` has the shape of the region, fill just that
     gw::Snapshot shown_;
     const GameView* from_ = this;

@@ -216,6 +216,31 @@ std::map<int, std::vector<int>> Controls::all(const gw::GameInfo& g, Device d) c
     return out;
 }
 
+// For all games: every action there is, except those of two players at once.
+std::vector<int> general_slots() {
+    std::vector<int> s;
+    for (auto* g : gw::all_games()) for (int n : slots_of(*g)) if (n < 100 && std::find(s.begin(), s.end(), n) == s.end()) s.push_back(n);
+    std::sort(s.begin(), s.end());
+    return s;
+}
+
+// Does any game have both?
+static bool together(int a, int b) {
+    if (a > 90 || b > 90) return true;
+    for (auto* g : gw::all_games()) { const auto s = slots_of(*g); if (std::find(s.begin(), s.end(), a) != s.end() && std::find(s.begin(), s.end(), b) != s.end()) return true; }
+    return false;
+}
+
+std::vector<int> Controls::usual(Device d, int slot) const {
+    const auto t = table_[d].find("");
+    static const gw::GameInfo none = [] { gw::GameInfo g{}; g.id = g.title = ""; return g; }();
+    auto v = d == kPad ? standard_pad(none, slot) : standard_keys(none, slot);
+    if (t == table_[d].end()) return v;
+    if (const auto own = t->second.find(slot); own != t->second.end()) return own->second;
+    for (auto& [other, taken] : t->second) for (int n : taken) if (std::count(v.begin(), v.end(), n) && together(slot, other)) v.erase(std::remove(v.begin(), v.end(), n), v.end());
+    return v;
+}
+
 std::vector<int> Controls::get(const std::string& game, Device d, int slot) const {
     const auto* g = gw::find_game(game);
     if (!g) return {};
@@ -230,6 +255,16 @@ bool Controls::bound(const gw::GameInfo& g, Device d, int slot, int source) cons
 }
 
 std::string Controls::assign(const gw::GameInfo& g, bool only_this, Device d, int slot, int source) {
+    if (!*g.id) { // for all games
+        std::string moved;
+        auto others = general_slots();
+        others.insert(others.end(), std::begin(kAppSlots), std::end(kAppSlots));
+        for (int s : others) if (s != slot && together(s, slot)) { const auto v = usual(d, s); if (std::count(v.begin(), v.end(), source)) { moved = slot_name(g, s); break; } }
+        auto& t = table_[d][""];
+        for (auto e = t.begin(); e != t.end();) e = std::count(e->second.begin(), e->second.end(), source) && together(e->first % 100, slot) ? t.erase(e) : std::next(e);
+        t[slot] = {source};
+        return moved;
+    }
     const auto before = all(g, d);
     const auto clear = [&](const std::string& who) { // what was set for this slot or this button there
         const auto t = table_[d].find(who);

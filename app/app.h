@@ -2,6 +2,7 @@
 #include "platform.h"
 #include "controls.h"
 #include "game.h"
+#include "face.h"
 #include "import.h"
 #include "runner.h"
 #include "second.h"
@@ -51,6 +52,11 @@ private:
 };
 
 struct UpdateLink;
+#ifdef __ANDROID__
+#define GW_BACK_KEY true
+#else
+#define GW_BACK_KEY false
+#endif
 constexpr const char* kVersion = GW_VERSION; // version.txt
 
 struct App {
@@ -81,18 +87,21 @@ struct App {
 #else
     bool show_keys = true;
 #endif
-    enum class TouchLook : uint8_t { Large, Panels, Plain }; // pieces of the unit's picture with the buttons, all that is beside its LCD, or circles
-    TouchLook touch_look = TouchLook::Large;
+    enum class TouchLook : uint8_t { Unit, Panels, Plain }; // the whole display as the face of the unit, all that is beside its LCD, or circles
+    TouchLook touch_look = TouchLook::Unit;
+    bool back_key = GW_BACK_KEY;   // there is a Back key, which opens the menu of a game; --back-key: as if
     bool as_touch = false;         // --touch: as on a phone without a controller
     bool guide[2];                 // a row with the names of the buttons, with one display and with two
     bool black = true;             // black around the game; otherwise the colour of the app
     // What is shown where. There are four kinds: games with one screen and with two, each on two displays (0, 1) and on one (2, 3).
-    enum class Beside : uint8_t { Guide, Buttons, Nothing, Device }; // Device: only with the LCD alone on the first
+    enum class Beside : uint8_t { Buttons = 1, Nothing, Device }; // Device: only with the LCD alone on the first
+    enum class Place : uint8_t { Best, Stacked, Side, Split }; // fold-out games: both LCDs on the first display, or one on each
     struct Layout {
         bool device = true;        // the whole unit, or just its LCDs
         bool fill = false;         // two halves: each as large as its display allows, not the same size
-        Beside beside = Beside::Guide; // one-screen games: what the other display shows
-        bool operator==(const Layout& o) const { return device == o.device && fill == o.fill && beside == o.beside; }
+        Beside beside = Beside::Buttons; // one-screen games: what the other display shows
+        Place place = Place::Split;
+        bool operator==(const Layout& o) const { return device == o.device && fill == o.fill && beside == o.beside && place == o.place; }
     };
     Layout usual[4];
     std::map<std::string, Layout> layouts; // "GAME/KIND", for games that differ
@@ -106,6 +115,8 @@ struct App {
     void save_controls() const { controls.save(pref + "controls.txt"); }
     bool started = false;
     SDL_JoystickID last_pad = 0;   // the controller used last; 0 after a key
+    static bool real_pad(SDL_JoystickID id); // Android calls anything with arrow keys a controller, even a fingerprint sensor
+    bool has_pad() const;          // a real one is connected, or whatever was used last served as one
     SDL_Gamepad* pad() const { return last_pad ? SDL_GetGamepadFromID(last_pad) : nullptr; }
     std::map<std::string, std::string> views; // per game
     std::string last_game;
@@ -136,6 +147,7 @@ struct App {
     void say(const std::string& text) { message = notice = text; message_time = 0; }
     void toast();          // draws the message along the bottom of the library
     void add_folder(const std::string& path);
+    void remove_folder(const std::string& path); // from the list; the files stay
     using Found = std::map<std::string, std::pair<std::string, std::string>>; // id -> ROM zip, artwork zip
     static Found scan(const std::vector<std::string>& folders);
     void rescan() { set_games(scan(folders)); }
@@ -204,6 +216,57 @@ struct App {
     void draw_second(const std::function<void()>& draw);
 };
 
+// --- shared by the menu of a game and the settings of the library (settings.cpp) ---
+
+struct Row { std::string text, value; std::function<void(int)> act; bool steps = false; std::function<void(SDL_FRect, Color)> sign; }; // act(+1 or -1); steps: has - and +
+
+// A box with rows to choose from.
+struct RowList {
+    int sel = 0;
+    float scroll = 0, drag = -1;
+    bool shut = false, reveal = false; // shut: until the finger that opened it is lifted
+    // Draws it; returns the row that was pressed, or -1.
+    int frame(App& a, const std::string& title, const std::string& beside, bool pause, const std::vector<Row>& rows, int& way);
+};
+
+// `kind`: see App::usual; two: a game with two screens
+std::string layout_name(int kind, bool two, const App::Layout& l);
+std::vector<App::Layout> layouts_of(int kind); // in the order of the menu and of the button for the next one
+void layout_sign(App& a, int kind, const App::Layout& l, SDL_FRect area, Color ink);
+Row volume_row(App& a);
+Row menus_row(App& a);
+Row around_row(App& a);
+Row guide_row(App& a);
+Row touch_row(App& a);
+Row look_row(App& a);
+Row unlit_row(App& a);
+Row displays_row(App& a);
+Row updates_row(App& a);
+Row check_row(App& a);
+
+// The screen for changing the controls, of one game or of all.
+class ControlsEditor {
+public:
+    explicit ControlsEditor(App& a) : a_(a) {}
+    bool open = false, only_this = false, reveal = false;
+    int sel = 0, cols = 1;
+    float waiting = 0, scroll = 0, drag = -1;
+    std::string note;
+    void start(const gw::GameInfo* game); // null: all games
+    bool event(const SDL_Event& e);       // true: used up
+    void press(Device d, int src, SDL_JoystickID id);
+    bool tick(float dt);
+    void frame();
+private:
+    std::vector<int> rows() const;
+    const std::vector<int> sources(Device d, int slot) const;
+    void pick(int i);
+    void close();
+    App& a_;
+    const gw::GameInfo* game_ = nullptr;
+    bool general_ = false;
+};
+
 class LibraryScreen {
 public:
     explicit LibraryScreen(App& a) : a_(a) {}
@@ -212,10 +275,26 @@ public:
     bool tick(float dt);           // time passes; returns whether there is something new to draw
     void frame(float dt);
     void second_frame();           // the selected game, large
+    bool settings_open() const { return open_ || edit_.open; }
+    bool editing() const { return edit_.open; }
 private:
+    enum class Page { Main, One, Two, Folders };
+    std::vector<Row> rows();
+    void go(Page p, int sel = 0);
+    void back();
+    void act(int row, int way);
+    void settings_event(int key);  // a gamepad button
+    void settings_frame();
+    void library_frame(float dt);
+    bool open_ = false, head_ = false; // head_: the Settings button has the focus
+    Page page_ = Page::Main;
+    RowList list_;
+    std::string note_;
+    std::set<int> pushed_;         // directions of sticks
     std::vector<int> visible() const;
     void welcome();
     App& a_;
+    ControlsEditor edit_{a_};
     std::string search_;
     int sel_ = 0, cols_ = 1;
     float scroll_ = 0, target_ = 0;
@@ -235,6 +314,7 @@ public:
     void frame();
     void save_state();
     Color surround() const { return a_.black ? Color{0, 0, 0} : theme.back; }
+    std::string sizes() const;     // how large the buttons of the device controller are, in mm
     std::string touch_test();      // for tests: presses every button there is to touch
 private:
     // input
@@ -251,21 +331,18 @@ private:
     std::string layout_key() const { return std::string(game_.info->id) + "/" + std::to_string(kind()); }
     App::Layout layout() const;
     void set_layout(const App::Layout& l); // for this game
-    std::vector<App::Layout> all_layouts() const; // in the order of the menu and of the button for the next one
     int layout_index() const;
     void next_layout();
     void swap_screens();
-    std::string layout_name(const App::Layout& l) const;
+    std::string layout_name(const App::Layout& l) const { return ui::layout_name(kind(), game_.info->screen_count > 1, l); }
     std::string layout_name() const { return layout_name(layout()); }
     bool unit_below() const { return kind() == 0 && layout().beside == App::Beside::Device; } // the LCD large, the whole unit on the other display
-    void layout_sign(const App::Layout& l, SDL_FRect area, Color ink);
     void changed();                // something shown is different now
     void note(const std::string& text, float seconds = 1.6f);
 
     // the menu (menu.cpp)
     enum class Page { Main, Layout, Settings };
-    struct Row { std::string text, value; std::function<void(int)> act; bool steps = false; int layout = -1; }; // act(+1 or -1); steps: has - and +
-    struct { bool open = false, shut = false, reveal = false; Page page = Page::Main; int sel = 0; float scroll = 0, drag = -1; std::string note; } menu_;
+    struct { bool open = false; Page page = Page::Main; RowList list; std::string note; } menu_;
     std::vector<Row> menu_rows();
     void menu_open(bool held = false);
     void menu_close();
@@ -283,7 +360,6 @@ private:
     struct Hint { std::string key, text; };
     std::vector<Hint> hints() const;
     struct Guide { std::vector<std::vector<Hint>> rows; float size = 0, height = 0; };
-    Guide guide(float width, float scale, float height) const; // with a display to itself
     Guide guide_under(float width, float scale, float height, float free) const; // under a picture; free: what that leaves anyway
     Guide guide_rows(const std::vector<Hint>& items, float size, float width, int most) const; // size 0: does not fit
     float names_dpi() const;       // of the display with the names or the buttons to touch; 0: not known
@@ -298,6 +374,7 @@ private:
     void change_view();
     void reload_art(const std::string& path);
     int quality() const;
+    std::vector<SDL_FRect> lcds(SDL_FRect area) const; // where its LCDs go there
     void whole(SDL_FRect area);    // the unit, or both or its only LCD, as large as they fit
     void half(int i);              // one half of a unit on this display
     void game_display();           // what the first display shows of the game,
@@ -306,23 +383,30 @@ private:
     bool touch_needed(bool on_unit) const;
     bool menu_stays() const;       // the menu button is always there, for want of a controller or mouse
     void touch_buttons(SDL_FRect left, SDL_FRect right, SDL_FRect below);
-    void touch_buttons(SDL_FRect area);
     // buttons cut out of the unit's picture (pieces.cpp)
     struct Piece { gw::RectF cut; SDL_FRect box; Cut kind; };
     GameView* unit_view() const;   // the one with the whole unit, or null
     bool pieces_wanted() const;
     std::vector<Piece> place_pieces(SDL_FRect& a, bool panels, bool strict, bool sides) const;
     bool pieces(SDL_FRect& a, bool sides);
+    // the display as the face of the unit (face.h)
+    Face face_;
+    std::string face_key_;
+    bool face_ok_ = false;
+    std::set<std::string> face_no_;          // what it cannot be made for
+    int pad_menu_on_ = -1;         // which display has the app's button among those to touch, as chips_on_,
+    SDL_FRect pad_menu_{};         // and where, to touch
+    bool measuring_ = false;       // touch_buttons(): only find out where they would be
+    void controller(SDL_FRect all, SDL_FRect area); // all buttons to touch on this part of the display; area: without margins
+    void corner_menu(SDL_FRect all, bool draw);
+    SDL_FRect face_rest_{};
+    bool face(SDL_FRect area, bool buttons, bool sides, const std::vector<SDL_FRect>& holes, const std::vector<SDL_FRect>& keep = {});
+    bool controller_display() const { return kind() == 0 ? layout().beside == App::Beside::Buttons : kind() == 1 && layout().place != App::Place::Split; } // the other display is there for the buttons
+    std::vector<std::pair<int, SDL_FRect>> menu_spots_; // display, "Menu" among the names of the buttons
     void note_box();
 
-    struct { bool open = false, only_this = false, reveal = false; int sel = 0, cols = 1; float waiting = 0, scroll = 0, drag = -1; std::string note; } edit_; // the screen for changing the controls
-    std::vector<int> edit_rows() const;
-    void edit_pick(int i);
-    void edit_press(Device d, int src, SDL_JoystickID id);
-    void edit_close();
-    void edit_frame();
-
     App& a_;
+    ControlsEditor edit_{a_};
     struct { const gw::GameInfo* info; std::string rom, art; } game_; // a copy: the library may be rescanned meanwhile
     std::unique_ptr<GameView> v_;
     std::unique_ptr<GameView> unit_;            // the whole unit, when v_ is the LCD alone and both are shown
