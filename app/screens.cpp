@@ -1,6 +1,7 @@
 // The page "Screens": everything about where the picture goes, for one game and, in the library, for all of a kind.
 #include "app.h"
 #include <algorithm>
+#include <cmath>
 
 namespace ui {
 
