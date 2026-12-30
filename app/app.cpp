@@ -69,6 +69,7 @@ void App::load_settings() {
         else if (k == "ghost") ghost = std::clamp(float(std::atof(v.c_str())), 0.f, .3f);
         else if (k == "theme" && !mode_fixed) mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System;
         else if (k == "keys") show_keys = v == "1";
+        else if (k == "touch") touch_look = v == "panels" ? TouchLook::Panels : v == "plain" ? TouchLook::Plain : TouchLook::Large;
         else if (k == "swap") { int one = 0, two = -1; std::sscanf(v.c_str(), "%d %d", &one, &two); swap[0] = one != 0; swap[1] = two < 0 ? swap[0] : two != 0; }
         else if (k == "closeup") large = v == "1"; // up to 0.0.1
         else if (k == "onescreen") one_screen = v == "1";
@@ -106,6 +107,7 @@ void App::save_settings() {
     f << "volume " << volume << "\nghost " << ghost << "\nkeys " << (show_keys ? 1 : 0) << "\nswap " << int(swap[0]) << ' ' << int(swap[1]) << "\nonescreen " << (one_screen ? 1 : 0) << "\nstarts " << starts << "\nlast " << last_game << "\n";
     if (!mode_fixed) f << "theme " << (mode == Mode::Light ? "light" : mode == Mode::Dark ? "dark" : "system") << "\n";
     f << "guide " << int(guide[0]) << ' ' << int(guide[1]) << "\nblack " << int(black) << "\nmatch " << match << "\n";
+    f << "touch " << (touch_look == TouchLook::Panels ? "panels" : touch_look == TouchLook::Plain ? "plain" : "large") << "\n";
     f << "updates " << int(update_auto) << ' ' << update_last << "\n";
     if (!update_skip.empty()) f << "skipupdate " << update_skip << "\n";
     for (auto& n : noted) f << "noted " << n << "\n";

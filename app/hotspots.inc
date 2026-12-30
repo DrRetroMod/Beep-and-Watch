@@ -105,3 +105,29 @@ static const Hotspot kHotspots[] = {
 #undef SIDE_BY_SIDE
 #undef PANORAMA
 };
+
+// What changes its shade while one of these buttons is held, where that is not the area to touch: one arm of a cross or half of a rocker.
+// light: the button is black, so it gets lighter instead of darker.
+struct PressedSpot { const char* games; gw::Action act; float x0, y0, x1, y1; bool light = false; };
+static const PressedSpot kPressed[] = {
+#define ARMS(games, l, t, r, b, l2, t2, r2, b2, light) /* the whole cross, and the square in its middle */ \
+    {games, A::Up, l2, t, r2, t2, light}, {games, A::Down, l2, b2, r2, b, light}, {games, A::Left, l, t2, l2, b2, light}, {games, A::Right, r2, t2, r, b2, light}
+#define UPRIGHT(games, up, down, l, t, r, b) {games, up, l, t, r, (t + b) / 2}, {games, down, l, (t + b) / 2, r, b}
+#define LYING(games, l, t, r, b, light) {games, A::Left, l, t, (l + r) / 2, b, light}, {games, A::Right, (l + r) / 2, t, r, b, light}
+    ARMS("dkong dkong2", .061f, .790f, .197f, .904f, .101f, .826f, .154f, .870f, true),
+    ARMS("ghouse bsweep gcliff zelda", .063f, .791f, .196f, .905f, .102f, .827f, .155f, .871f, false),
+    ARMS("rshower", .074f, .704f, .163f, .863f, .103f, .757f, .136f, .811f, false),
+    ARMS("dkjrp", .168f, .655f, .335f, .779f, .222f, .697f, .280f, .738f, false),
+    UPRIGHT("mickdon squish", A::Up, A::Down, .104f, .789f, .157f, .900f), LYING("mickdon squish", .795f, .824f, .934f, .869f, false),
+    UPRIGHT("mario", A::LUp, A::LDown, .1045f, .702f, .142f, .858f), UPRIGHT("mario", A::RUp, A::RDown, .806f, .702f, .843f, .858f),
+    LYING("popeyep snoopyp mbaway", .167f, .696f, .336f, .734f, false),
+    LYING("cgrab", .129f, .789f, .363f, .831f, false), UPRIGHT("cgrab", A::Up, A::Down, .753f, .759f, .846f, .868f), LYING("ssparky", .129f, .789f, .360f, .831f, true),
+    {"mariocmt", A::Left, .110f, .797f, .177f, .821f, true}, {"mariocmt", A::Right, .334f, .797f, .402f, .821f, true},
+    {"ssparky", A::Button1, .722f, .776f, .865f, .846f, true}, {"zelda", A::Button1, .828f, .816f, .908f, .878f, true},
+    {"pinball", A::Left, .088f, .81f, .176f, .881f, true}, {"pinball", A::Right, .825f, .81f, .913f, .881f, true},
+    {"zelda", A::GameA, .83f, .562f, .888f, .592f, true}, {"zelda", A::GameB, .83f, .614f, .888f, .645f, true}, {"zelda", A::Time, .83f, .667f, .888f, .698f, true},
+    {"mario rshower lboat", A::GameA, .594f, .672f, .618f, .734f, true}, {"mario rshower lboat", A::GameB, .643f, .672f, .667f, .734f, true}, {"mario rshower lboat", A::Time, .690f, .672f, .714f, .734f, true},
+#undef ARMS
+#undef UPRIGHT
+#undef LYING
+};

@@ -81,6 +81,9 @@ struct App {
 #else
     bool show_keys = true;
 #endif
+    enum class TouchLook : uint8_t { Large, Panels, Plain }; // pieces of the unit's picture with the buttons, all that is beside its LCD, or circles
+    TouchLook touch_look = TouchLook::Large;
+    bool as_touch = false;         // --touch: as on a phone without a controller
     bool guide[2];                 // a row with the names of the buttons, with one display and with two
     bool black = true;             // black around the game; otherwise the colour of the app
     // What is shown where. There are four kinds: games with one screen and with two, each on two displays (0, 1) and on one (2, 3).
@@ -232,6 +235,7 @@ public:
     void frame();
     void save_state();
     Color surround() const { return a_.black ? Color{0, 0, 0} : theme.back; }
+    std::string touch_test();      // for tests: presses every button there is to touch
 private:
     // input
     void set(int input, int source, bool down);
@@ -300,8 +304,15 @@ private:
     void other_display();          // the second one,
     void only_display();           // and the only one
     bool touch_needed(bool on_unit) const;
+    bool menu_stays() const;       // the menu button is always there, for want of a controller or mouse
     void touch_buttons(SDL_FRect left, SDL_FRect right, SDL_FRect below);
     void touch_buttons(SDL_FRect area);
+    // buttons cut out of the unit's picture (pieces.cpp)
+    struct Piece { gw::RectF cut; SDL_FRect box; Cut kind; };
+    GameView* unit_view() const;   // the one with the whole unit, or null
+    bool pieces_wanted() const;
+    std::vector<Piece> place_pieces(SDL_FRect& a, bool panels, bool strict, bool sides) const;
+    bool pieces(SDL_FRect& a, bool sides);
     void note_box();
 
     struct { bool open = false, only_this = false, reveal = false; int sel = 0, cols = 1; float waiting = 0, scroll = 0, drag = -1; std::string note; } edit_; // the screen for changing the controls
@@ -323,6 +334,7 @@ private:
     std::map<int, std::set<int>> held_;         // input -> who is holding it
     std::map<int, int> touches_;                // pointer -> input
     std::vector<std::pair<SDL_FRect, int>> chips_;
+    std::vector<HitArea> piece_hits_;           // the same on pieces of the unit's picture
     int chips_on_ = 0, unit_on_ = 0;            // which display (0: the game's, 1: the other) has the touch buttons and the unit's own
     std::set<std::pair<SDL_JoystickID, int>> axes_; // sticks and triggers that are pushed
     struct { int id = -1; float x = 0, y = 0, time = 0; } hold_; // a finger resting beside the buttons

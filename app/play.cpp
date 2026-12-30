@@ -124,6 +124,7 @@ void PlayScreen::pointer(int id, float x, float y, bool down) {
     const int display = a_.dual() && window == a_.swapped(kind()) ? 1 : 0;
     if (down) {
         if (display == chips_on_) for (auto& [b, i] : chips_) if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) hit = i;
+        if (hit < 0 && display == chips_on_ && !piece_hits_.empty()) hit = GameView::pick(piece_hits_, *game_.info, x, y);
         if (hit < 0 && v_ && display == unit_on_) hit = (unit_ && unit_below() ? *unit_ : *v_).input_at(x, y);
     }
     const auto old = touches_.find(id);
@@ -425,6 +426,7 @@ void PlayScreen::touch_buttons(SDL_FRect left, SDL_FRect right, SDL_FRect below)
     auto& g = *a_.g;
     const auto& info = *game_.info;
     chips_.clear();
+    piece_hits_.clear();
     const bool two = two_player(info);
     const auto draw = [&](SDL_FRect b, float radius, int input, float size) {
         const auto held = held_.find(input);
@@ -513,6 +515,9 @@ void PlayScreen::touch_buttons(SDL_FRect left, SDL_FRect right, SDL_FRect below)
 
 // The same in one area.
 void PlayScreen::touch_buttons(SDL_FRect a) {
+    chips_.clear();
+    piece_hits_.clear();
+    if ((pieces_wanted() && !unit_) || pieces(a, false)) return; // or their pictures are on the way
     const float row = std::min(52 * a_.s, a.h * .3f), gap = 20 * a_.s, w = (a.w - gap) / 2;
     touch_buttons({a.x, a.y, w, a.h - row}, {a.x + w + gap, a.y, w, a.h - row}, {a.x, a.y + a.h - row, a.w, row});
 }
@@ -600,8 +605,15 @@ bool PlayScreen::touch_needed(bool on_unit) const {
     return !on_unit && !SDL_HasGamepad();
 #endif
 #else
-    (void)on_unit;
-    return false;
+    return a_.as_touch && !on_unit;
+#endif
+}
+
+bool PlayScreen::menu_stays() const {
+#ifdef GW_MOBILE
+    return !a_.last_pad;
+#else
+    return a_.as_touch && !a_.last_pad;
 #endif
 }
 
@@ -647,6 +659,12 @@ void PlayScreen::only_display() {
             area.h = a_.h * (game_.info->layout == gw::Layout::Vertical ? .62f : .5f);
             touch_buttons({e, area.y + area.h + e, a_.w - 2 * e, a_.h - area.y - area.h - 2 * e});
         } else { // beside it
+            chips_on_ = 0;
+            chips_.clear();
+            piece_hits_.clear();
+            SDL_FRect all{e, e, a_.w - 2 * e, a_.h - 2 * e};
+            if (pieces_wanted() && !unit_) return;
+            if (pieces(all, true)) { whole(all); return; }
             const float row = 40 * a_.s, least = std::max(a_.w * .16f, 96 * a_.s);
             const auto b = shown_device_ ? v_->bounds() : v_->opening(0).box;
             const bool stacked = !shown_device_ && game_.info->layout == gw::Layout::Vertical;
@@ -668,7 +686,7 @@ void PlayScreen::note_box() {
     if (note_time_ <= 0 || note_.empty() || paused()) return;
     auto& g = *a_.g;
     const float s = a_.s, size = 16 * s, pad = 16 * s;
-    const std::string t = g.fit(note_, size, a_.w - 2 * pad - 24 * s, Weight::SemiBold);
+    const std::string t = g.fit(note_, size, a_.w - 2 * pad - (menu_stays() ? 2 * (menu_box().x + menu_box().w + 4 * s) : 24 * s), Weight::SemiBold);
     const float w = g.text_width(t, size, Weight::SemiBold) + 2 * pad;
     const SDL_FRect b{std::round((a_.w - w) / 2), 14 * s, w, 36 * s};
     g.round(b, 18 * s, {theme.back.r, theme.back.g, theme.back.b, 225});
@@ -698,7 +716,7 @@ void PlayScreen::frame() {
     if (v_ && !busy_) {
         if (auto* e = a_.entry(game_.info->id); e && e->art != game_.art) reload_art(e->art);
         else if (shown_device_ != layout().device || loaded_quality_ * 1.3f < quality()) reload_art(game_.art); // the other pictures, or the same in more detail
-        else if (unit_below() && !unit_ && !unit_busy_) load_unit();
+        else if ((unit_below() || pieces_wanted()) && !unit_ && !unit_busy_) load_unit();
     }
     if (!a_.asks.empty() && !a_.panel) {
         App::Panel p;
@@ -734,14 +752,14 @@ void PlayScreen::frame() {
         });
     };
     const auto quiet = [&] { // the way into the menu
-#ifdef GW_MOBILE
-        if (!paused() && !a_.last_pad) menu_button(.45f);
-#else
-        if (!paused() && mouse_ > 0) menu_button(std::min(1.f, mouse_ / .5f));
+        if (paused()) return;
+        if (menu_stays()) menu_button(.45f);
+#ifndef GW_MOBILE
+        else if (mouse_ > 0) menu_button(std::min(1.f, mouse_ / .5f));
 #endif
     };
     // Drawing a display brings its buttons up to date; those on the other one stay as they are
-    const auto forget = [&](int display) { if (chips_on_ == display) chips_.clear(); if (unit_on_ == display) unit_on_ = -1; };
+    const auto forget = [&](int display) { if (chips_on_ == display) { chips_.clear(); piece_hits_.clear(); } if (unit_on_ == display) unit_on_ = -1; };
     if (!a_.dual()) {
         forget(0); forget(1);
         game([&] { only_display(); note_box(); quiet(); });
@@ -750,7 +768,7 @@ void PlayScreen::frame() {
         return;
     }
     // The second display is redrawn only when what it shows has changed.
-    std::string now = std::to_string(a_.swapped(kind())) + layout_name() + std::to_string(shown_device_) + std::to_string(edit_.open) + std::to_string(int(std::ceil(edit_.waiting))) + std::to_string(a_.show_keys) + std::to_string(a_.guide[1]) + std::to_string(a_.black)
+    std::string now = std::to_string(a_.swapped(kind())) + layout_name() + std::to_string(shown_device_) + std::to_string(edit_.open) + std::to_string(int(std::ceil(edit_.waiting))) + std::to_string(a_.show_keys) + std::to_string(int(a_.touch_look)) + std::to_string(unit_ != nullptr) + std::to_string(a_.guide[1]) + std::to_string(a_.black)
         + std::to_string(a_.volume) + error_ + (a_.panel ? a_.panel->title + std::to_string(a_.panel->sel) : "") + (note_time_ > 0 ? note_ : "") + (v_ ? "v" + std::to_string(v_->data->view) : "") + std::to_string(a_.last_pad != 0)
         + "m" + std::to_string(menu_.open) + std::to_string(int(menu_.page)) + std::to_string(menu_.sel) + std::to_string(int(menu_.scroll)) + menu_.note + std::to_string(a_.match) + std::to_string(theme.back.r)
         + std::to_string(int(a_.window_w)) + "x" + std::to_string(int(a_.window_h)) + std::to_string(mouse_ > 0 ? int(mouse_ * 60) * (mouse_ < .5f) + 1 : 0);

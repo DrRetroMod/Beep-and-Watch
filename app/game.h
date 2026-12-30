@@ -26,7 +26,11 @@ void load_art(GameData& d, const std::string& art_zip, const std::string& view_n
 bool is_screen_view(const gw::View& v);
 void load_view_images(GameData& d, const std::string& art_zip, int quality);
 
-struct HitArea { SDL_FRect box; int input; };
+struct HitArea { SDL_FRect box; int input; bool printed = false, light = false; SDL_FRect shade{}; }; // printed: the pack has no picture of it pressed, so `shade` gets darker or lighter
+
+// A piece of the unit picture with buttons on it, see cuts.inc. In view units.
+enum class Cut { Left, Right, Small, Small2, PanelL, PanelR };
+struct Plate { Cut kind; gw::RectF cut; float middle; }; // middle: where it is across the unit, 0 to 1
 
 class GameView {
 public:
@@ -55,7 +59,13 @@ public:
     void draw_lcd(Gfx& g, int screen, SDL_FRect box, Color around);
     void follow(const GameView& v) { from_ = &v; } // shows the LCDs and pressed buttons of this one: the same game, other pictures
     int input_at(float x, float y) const; // index into info->inputs, or -1
+    static int pick(const std::vector<HitArea>& hits, const gw::GameInfo& info, float x, float y); // the same among these
     const std::vector<HitArea>& hits() const { return hits_; }
+    std::vector<HitArea> places() const; // the buttons of the unit in view units
+    // The pieces that hold every button needed to play: one for each thumb and the small ones, or what is beside the LCD.
+    // Empty if this artwork does not have them all.
+    std::vector<Plate> plates(bool panels) const;
+    void draw_plate(Gfx& g, SDL_FRect box, const gw::RectF& cut, float radius, Color around);
     bool has_button_art() const; // does this view have on-unit buttons to press?
 
 private:

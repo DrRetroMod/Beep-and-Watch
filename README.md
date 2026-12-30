@@ -56,6 +56,14 @@ These are the standard controls. Change them in a game under **Menu > Controls**
 
 With a finger: touch and hold anywhere beside the unit's buttons to open the menu.
 
+Touch buttons are cut from the artwork of the device you are playing, with its printed labels. **Settings > Touch buttons look** in the game's menu changes them:
+
+- **Large device buttons** (standard): one piece for each thumb, and Game A, Game B and Time smaller
+- **Device panels**: everything beside the device's screen, as it is on the device
+- **Plain**: simple circles with names
+
+Games whose artwork does not show all their buttons, and games without artwork, use the plain ones.
+
 Some units are laid out differently, and their controls follow the unit:
 
 | Unit | Controls |

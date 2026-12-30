@@ -179,6 +179,12 @@ std::vector<PlayScreen::Row> PlayScreen::menu_rows() {
 #ifdef GW_MOBILE
         r.push_back({"Touch buttons", a_.show_keys ? "Always" : "When needed", [this](int) { a_.show_keys = !a_.show_keys; changed(); }});
 #endif
+#ifdef GW_MOBILE
+        const bool touch = true;
+#else
+        const bool touch = a_.as_touch || (k == 0 && l.beside == App::Beside::Buttons);
+#endif
+        if (touch) r.push_back({"Touch buttons look", a_.touch_look == App::TouchLook::Large ? "Large device buttons" : a_.touch_look == App::TouchLook::Panels ? "Device panels" : "Plain", [this](int way) { a_.touch_look = App::TouchLook((int(a_.touch_look) + 3 + way) % 3); changed(); }});
         if (v_ && !busy_ && !unit_busy_) {
             int alike = 0;
             const auto& d = unit_below() && unit_ ? *unit_->data : *v_->data;

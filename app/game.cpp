@@ -6,6 +6,13 @@
 namespace ui {
 namespace {
 #include "hotspots.inc"
+#include "cuts.inc"
+
+// Whether a list as in cuts.inc names this game; an empty one is for all.
+bool named(const char* games, const char* id) {
+    const std::string all = " " + std::string(games) + " ";
+    return !*games || all.find(" " + std::string(std::strncmp(id, "gnw_", 4) ? id : id + 4) + " ") != std::string::npos;
+}
 }
 
 bool is_screen_view(const gw::View& v) {
@@ -284,7 +291,6 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
         halo_.draw(r, {ox + u.x * k, oy + u.y * k, u.w * k, u.h * k}, edge);
     }
     SDL_SetRenderClipRect(r, &clip);
-    if (buttons) hits_.clear();
     // Black behind the LCDs, a little past their edges: no hairline of background between LCD and case, as in MAME
     bool pictures = false;
     for (auto& it : v.items) pictures |= !it.image.empty();
@@ -311,8 +317,6 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
         }
         if (blank_ && it.screen >= 0) t = nullptr;
         if (it.port >= 0) {
-            for (int i = 0; buttons && i < data->info->input_count; i++)
-                if (data->info->inputs[i].port == it.port && data->info->inputs[i].mask == it.mask) hits_.push_back({dst, i});
             if (!from_->shown_.pressed(it.port, it.mask)) continue;
         }
         const SDL_BlendMode mode = it.blend == gw::Blend::None ? SDL_BLENDMODE_NONE : it.blend == gw::Blend::Multiply ? SDL_BLENDMODE_MOD
@@ -330,25 +334,93 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
     }
     // Units without pressed-button images: use the printed positions and darken what is held
     if (buttons) {
-        std::vector<bool> has(data->info->input_count);
-        for (auto& h : hits_) has[h.input] = true;
-        for (auto& spot : kHotspots) {
-            if (std::strcmp(spot.game, data->info->id)) continue;
-            for (auto& it : v.items) {
-                if (it.image != spot.image) continue;
-                const SDL_FRect box{ox + (it.bounds.x + it.bounds.w * spot.x0) * k, oy + (it.bounds.y + it.bounds.h * spot.y0) * k,
-                                    it.bounds.w * (spot.x1 - spot.x0) * k, it.bounds.h * (spot.y1 - spot.y0) * k};
-                for (int i = 0; i < data->info->input_count; i++) {
-                    const auto& in = data->info->inputs[i];
-                    if (in.action != spot.act || has[i]) continue;
-                    hits_.push_back({box, i});
-                    if (from_->shown_.pressed(in.port, in.mask)) Gfx(r).round(box, std::min(box.w, box.h) * .4f, {0, 0, 0, 110});
-                }
-                break;
-            }
+        hits_ = places();
+        for (auto& h : hits_) {
+            for (SDL_FRect* b : {&h.box, &h.shade}) *b = {ox + b->x * k, oy + b->y * k, b->w * k, b->h * k};
+            const auto& info = *data->info;
+            const auto& in = info.inputs[h.input];
+            if (h.printed && from_->shown_.pressed(in.port, in.mask)) Gfx(r).round(h.shade, std::min(h.shade.w, h.shade.h) * (info.inputs[h.input].action <= gw::Action::RRight && std::fabs(h.shade.w - h.shade.h) > 2 ? .12f : .5f), h.light ? Color{255, 255, 255, 85} : Color{0, 0, 0, 150});
         }
     }
     SDL_SetRenderClipRect(r, nullptr);
+}
+
+std::vector<HitArea> GameView::places() const {
+    std::vector<HitArea> r;
+    const auto& info = *data->info;
+    const auto& items = data->views[data->view].items;
+    std::vector<bool> has(info.input_count);
+    for (auto& it : items) {
+        if (it.port < 0) continue;
+        SDL_FRect b{it.bounds.x, it.bounds.y, it.bounds.w, it.bounds.h};
+        if (it.screen < 0 && !it.image.empty()) {
+            const auto f = tex_.find(it.image);
+            if (f == tex_.end()) continue;
+            const Tex& x = f->second; // the picture often is as large as the unit, with only the button on it
+            const int cx = it.flip_x ? x.fw - x.x - x.w : x.x, cy = it.flip_y ? x.fh - x.y - x.h : x.y;
+            b = {b.x + b.w * cx / x.fw, b.y + b.h * cy / x.fh, b.w * x.w / x.fw, b.h * x.h / x.fh};
+        }
+        for (int i = 0; i < info.input_count; i++) if (info.inputs[i].port == it.port && info.inputs[i].mask == it.mask) { r.push_back({b, i}); has[i] = true; }
+    }
+    for (auto& spot : kHotspots) {
+        if (std::strcmp(spot.game, info.id)) continue;
+        for (auto& it : items) {
+            if (it.image != spot.image) continue;
+            const SDL_FRect b{it.bounds.x + it.bounds.w * spot.x0, it.bounds.y + it.bounds.h * spot.y0, it.bounds.w * (spot.x1 - spot.x0), it.bounds.h * (spot.y1 - spot.y0)};
+            for (int i = 0; i < info.input_count; i++) if (info.inputs[i].action == spot.act && !has[i]) {
+                HitArea h{b, i, true, false, b};
+                for (auto& p : kPressed) if (p.act == spot.act && named(p.games, info.id)) { h.shade = {it.bounds.x + it.bounds.w * p.x0, it.bounds.y + it.bounds.h * p.y0, it.bounds.w * (p.x1 - p.x0), it.bounds.h * (p.y1 - p.y0)}; h.light = p.light; }
+                r.push_back(h);
+            }
+            break;
+        }
+    }
+    return r;
+}
+
+std::vector<Plate> GameView::plates(bool panels) const {
+    const auto& info = *data->info;
+    // The picture that the fractions are of
+    const gw::RectF* unit = nullptr;
+    for (auto& spot : kHotspots) {
+        if (unit || std::strcmp(spot.game, info.id)) continue;
+        for (auto& it : data->views[data->view].items) if (!unit && it.image == spot.image && tex_.count(it.image)) unit = &it.bounds;
+    }
+    if (!unit || unit->h <= 0) return {};
+    const auto all = places();
+    std::vector<bool> on(info.input_count);
+    std::vector<Plate> r;
+    // Takes this piece if it has any button that is not on one yet
+    const auto add = [&](Cut kind) {
+        for (auto& c : kCuts) {
+            if (c.kind != kind || std::fabs(unit->w / unit->h / c.shape - 1) > .03f || !named(c.games, info.id)) continue;
+            const gw::RectF cut{unit->x + unit->w * c.x0, unit->y + unit->h * c.y0, unit->w * (c.x1 - c.x0), unit->h * (c.y1 - c.y0)};
+            bool news = false;
+            for (auto& h : all) {
+                const float x = h.box.x + h.box.w / 2, y = h.box.y + h.box.h / 2;
+                if (x < cut.x || x > cut.x + cut.w || y < cut.y || y > cut.y + cut.h || on[h.input]) continue;
+                on[h.input] = news = true;
+            }
+            if (news || (panels && (kind == Cut::PanelL || kind == Cut::PanelR))) r.push_back({kind, cut, (c.x0 + c.x1) / 2});
+            return;
+        }
+    };
+    add(panels ? Cut::PanelL : Cut::Left);
+    add(panels ? Cut::PanelR : Cut::Right);
+    add(Cut::Small);
+    add(Cut::Small2);
+    for (int i = 0; i < info.input_count; i++) if (info.inputs[i].action < gw::Action::Alarm && !on[i]) return {};
+    return r;
+}
+
+void GameView::draw_plate(Gfx& g, SDL_FRect box, const gw::RectF& cut, float radius, Color around) {
+    const auto keep = hits_; // those of the whole unit, which may be shown as well
+    const Color rim = edge;
+    edge.a = 0;
+    draw_part(g.sdl(), box, cut, true);
+    edge = rim;
+    hits_ = keep;
+    g.corners(box, radius, around);
 }
 
 // True when everything needed to play can be pressed on the unit itself (ACL and Alarm aside).
@@ -366,30 +438,32 @@ bool GameView::has_button_art() const {
     return true;
 }
 
-int GameView::input_at(float x, float y) const {
+int GameView::input_at(float x, float y) const { return pick(hits_, *data->info, x, y); }
+
+int GameView::pick(const std::vector<HitArea>& hits, const gw::GameInfo& info, float x, float y) {
     auto inside = [&](const HitArea& h, float grow) {
         const float gx = h.box.w * grow, gy = h.box.h * grow;
         return x >= h.box.x - gx && x < h.box.x + h.box.w + gx && y >= h.box.y - gy && y < h.box.y + h.box.h + gy;
     };
     const HitArea* best = nullptr;
     float dist = 1e18f;
-    for (auto& h : hits_) {
+    for (auto& h : hits) {
         if (!inside(h, .25f)) continue;
         const float dx = x - h.box.x - h.box.w / 2, dy = y - h.box.y - h.box.h / 2, d = dx * dx + dy * dy;
         if (d < dist - 1) { dist = d; best = &h; }
     }
     if (!best) return -1;
     // Cross pads often use one full-size picture per direction: pick by angle instead.
-    const auto dir = [&](const HitArea& h) { return int(data->info->inputs[h.input].action); };
+    const auto dir = [&](const HitArea& h) { return int(info.inputs[h.input].action); };
     if (dir(*best) > int(gw::Action::Right)) return best->input;
     const float cx = best->box.x + best->box.w / 2, cy = best->box.y + best->box.h / 2;
     int stacked = 0;
-    for (auto& h : hits_)
+    for (auto& h : hits)
         if (dir(h) <= int(gw::Action::Right) && std::fabs(h.box.x + h.box.w / 2 - cx) < h.box.w * .2f && std::fabs(h.box.y + h.box.h / 2 - cy) < h.box.h * .2f) stacked++;
     if (stacked < 2) return best->input;
     const float dx = x - cx, dy = y - cy;
     const auto want = std::fabs(dx) > std::fabs(dy) ? (dx < 0 ? gw::Action::Left : gw::Action::Right) : (dy < 0 ? gw::Action::Up : gw::Action::Down);
-    for (auto& h : hits_) if (dir(h) == int(want)) return h.input;
+    for (auto& h : hits) if (dir(h) == int(want)) return h.input;
     return best->input;
 }
 

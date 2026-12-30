@@ -373,6 +373,7 @@ int main(int argc, char** argv) {
         else if (o == "--key") { const auto v = next(); const auto p = v.find(':'); if (p != std::string::npos) typed.push_back({float(std::atof(v.c_str())), v.substr(p + 1)}); }
         else if (o == "--second") { int sw = 0, sh = 0; float k = 1; if (std::sscanf(next().c_str(), "%dx%d@%f", &sw, &sh, &k) >= 2) second_fake(sw, sh, k); }
         else if (o == "--scale") ui_scale = float(std::atof(next().c_str())); // as if the display had this one
+        else if (o == "--touch") a.as_touch = true;
         else if (o == "--timing") a.timing = true;
         else if (o == "--theme") { const auto v = next(); a.mode_fixed = true; a.mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System; }
         else if (o == "--stall") a.stall = std::atoi(next().c_str());
@@ -611,6 +612,7 @@ int main(int argc, char** argv) {
                     when = -1;
                     continue;
                 }
+                if (name == "touchtest") { std::printf("%s: %s\n", start.c_str(), play ? play->touch_test().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name.rfind("drop@", 0) == 0) {
                     drops.push_back(name.substr(5));
                     when = -1;
