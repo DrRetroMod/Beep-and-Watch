@@ -1,4 +1,4 @@
-# Controller helper (planned for 0.0.6)
+# Controller helper (0.0.6)
 
 A drawing of a controller on which only the buttons the current game uses are coloured and labelled. It shows what each button does without taking a display away from the game.
 
@@ -8,13 +8,13 @@ A drawing of a controller on which only the buttons the current game uses are co
 - Buttons that do the same thing have the same colour. The label is always there too, so colour is never the only sign.
 - Labels use the words printed on the unit (Jump, Eject, Hit), as in the controls editor. Buttons with the same action share one label where they are next to each other.
 - It is drawn from the controls in force, with everything the player has changed for this game or for all games. Never from a fixed list.
-- Letters on the face buttons are those of the controller in use, where SDL knows them; otherwise only their places are shown.
+- Letters on the face buttons, and the names of the others, are those of the controller in use, where SDL knows them; otherwise only their places are shown, with L1, L2, R1, R2, Start and Select. "Letters on the controller" overrides that, for each controller.
 - Light and dark, readable at arm's length on the lower display of an AYN Thor (3.9 inches).
 
 ## Only with a controller
 
 - The helper exists only while a controller is connected and SDL knows it as a gamepad. Built-in controls, as on the AYN Thor, count.
-- Without one there is no helper anywhere: no start screen, no picture in the game list, no "Show buttons" row. Keys are covered by "Button hints", touch buttons name themselves.
+- Without one there is no helper anywhere: no start screen, no picture in the game list, no "Show buttons". Keys are covered by "Button hints", touch buttons name themselves.
 - A controller connected later: the game list and an open menu show the helper at once. A running game is never interrupted; the start screen comes the next time a game starts.
 - The last controller disconnected: the helper disappears, the game list goes back to the full picture, an open start screen closes.
 - "First time for each game" counts only when the start screen was really shown, so a game first opened without a controller still gets it later.
@@ -31,7 +31,7 @@ A drawing of a controller on which only the buttons the current game uses are co
    - The press that closes it does nothing in the game. The game does not run while it shows.
    - Games started from a front end behave the same.
 3. **When paused, two displays.** The menu is on one display, the helper on the other.
-4. **Game menu, "Show buttons".** Opens the helper by itself. Buttons pressed there light up in the drawing and do nothing in the game. Back, Esc, the menu button or a tap closes it.
+4. **Menu > Controls, "Show buttons".** Opens the helper by itself, with the choice of the letters below it. Buttons pressed there light up in the drawing and do nothing in the game. Back, Esc, the menu button or a tap closes it.
 
 Both settings are under Settings > Controls, below "Button hints". It never stays on screen during play.
 

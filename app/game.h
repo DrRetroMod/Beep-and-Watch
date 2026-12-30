@@ -25,7 +25,11 @@ std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& ro
 // Views and images only, for a game that is already loaded.
 void load_art(GameData& d, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only = false, bool still = false);
 // Shows the LCD and its printed background, without the device around it.
-std::string view_label(std::string name); // a view of a pack in the words of the menus
+// What the user can choose between besides the device and its screen: other colours, a close-up. The packs have many more
+// views, which differ only in shadows or not at all.
+struct Version { int view; std::string name; };
+std::string version_name(const std::string& view);
+std::vector<Version> versions_of(const GameData& d, bool screen, const std::string& art_zip, std::string* report = nullptr); // compares the pictures: slow
 bool is_screen_view(const gw::View& v);
 void load_view_images(GameData& d, const std::string& art_zip, int quality);
 

@@ -64,6 +64,14 @@ void android_leave() {
     e->CallStaticVoidMethod(g_cls, e->GetStaticMethodID(g_cls, "leave", "()V"));
     failed(e);
 }
+std::string android_built_in_pad() {
+    JNIEnv* e = env();
+    auto n = static_cast<jstring>(e->CallStaticObjectMethod(g_cls, e->GetStaticMethodID(g_cls, "builtInPad", "()Ljava/lang/String;")));
+    if (failed(e)) return "";
+    const std::string r = str(e, n);
+    if (n) e->DeleteLocalRef(n);
+    return r;
+}
 std::string android_name(const std::string& uri) {
     JNIEnv* e = env();
     jstring u = e->NewStringUTF(uri.c_str());

@@ -179,6 +179,62 @@ int main() {
         expect(o.get("gnw_ball", kKeys, kSlotLayout) == std::vector<int>{SDL_SCANCODE_F}, "0.0.4: F for the next layout stays");
         for (auto* g : gw::all_games()) expect(doubled(o, *g).empty(), "settings of 0.0.4: " + doubled(o, *g));
     }
+    { // each kind of controller: what is printed on it, that a button still means its place, and OK and Back in menus
+        SDL_Init(SDL_INIT_GAMEPAD);
+        struct Kind { const char* what; Uint16 vendor, product; const char* names[10]; int ok, back; }; // names: below, right, left, above, two shoulders, two triggers, start, select
+        constexpr int below = SDL_GAMEPAD_BUTTON_SOUTH, right = SDL_GAMEPAD_BUTTON_EAST, leftb = SDL_GAMEPAD_BUTTON_WEST, above = SDL_GAMEPAD_BUTTON_NORTH;
+        const Kind kinds[] = {
+            {"Xbox 360", 0x045e, 0x028e, {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "Back"}, below, right},
+            {"Xbox One", 0x045e, 0x02ea, {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Menu", "View"}, below, right},
+            {"Switch Pro", 0x057e, 0x2009, {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "+", "-"}, right, below},
+            {"PS4", 0x054c, 0x09cc, {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Options", "Share"}, below, right},
+            {"PS5", 0x054c, 0x0ce6, {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Options", "Create"}, below, right},
+            {"unknown", 0, 0, {"A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Start", "Select"}, below, right}};
+        const int sources[] = {below, right, leftb, above, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, axis_source(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true), axis_source(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true), SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK};
+        for (auto& k : kinds) {
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            desc.vendor_id = k.vendor; desc.product_id = k.product;
+            const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+            SDL_Joystick* joy = SDL_OpenJoystick(id);
+            SDL_Gamepad* pad = SDL_OpenGamepad(id);
+            const std::string who = k.what;
+            expect(joy && pad, who + ": no virtual controller");
+            if (!joy || !pad) continue;
+            const auto names = [&](const char* const (&want)[10], const std::string& how) { for (int i = 0; i < 10; i++) { const auto n = source_name(kPad, sources[i], pad); expect(n == want[i], who + how + ": " + n + " instead of " + want[i]); } };
+            names(k.names, "");
+            const auto menu = [&](int ok, int back, const std::string& how) {
+                expect(menu_button(ok, id) == below && menu_button(back, id) == right, who + how + ": OK and Back");
+                for (int b : {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK}) expect(menu_button(b, id) == b, who + how + ": others stay");
+            };
+            menu(k.ok, k.back, "");
+            for (int b : {below, right, leftb, above}) { // the place decides in games
+                SDL_SetJoystickVirtualButton(joy, b, true); SDL_UpdateGamepads();
+                for (int o : {below, right, leftb, above}) expect(SDL_GetGamepadButton(pad, SDL_GamepadButton(o)) == (o == b), who + ": a button moved");
+                SDL_SetJoystickVirtualButton(joy, b, false); SDL_UpdateGamepads();
+            }
+            expect(letters_known(pad) == (k.vendor != 0), who + ": known");
+            // what the user says comes first, for the letters and for OK and Back; the other names stay
+            const char* const abxy[] = {"A", "B", "X", "Y"}, * const baxy[] = {"B", "A", "Y", "X"};
+            for (const Letters l : {Letters::Below, Letters::Right, Letters::Swapped, Letters::Shapes, Letters::None}) {
+                set_letters(pad, l);
+                if (l != Letters::Shapes && l != Letters::None) for (int i = 0; i < 4; i++) expect(source_name(kPad, sources[i], pad) == (l == Letters::Right ? baxy : abxy)[i], who + ": the user's letters");
+                expect(source_name(kPad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, pad) == k.names[4], who + ": the shoulder stays");
+                menu(l == Letters::Right ? right : below, l == Letters::Right ? below : right, ", set to " + std::to_string(int(l)));
+                expect(letters_known(pad) == (l != Letters::None), who + ": known when set");
+            }
+            set_letters(pad, Letters::Auto);
+            expect(all_letters().empty(), who + ": nothing kept for Automatic");
+            built_in_pad = [](SDL_Gamepad*) { return true; }; // the same one as a part of a handheld
+            expect(!letters_known(pad) && source_name(kPad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, pad) == "L1" && source_name(kPad, SDL_GAMEPAD_BUTTON_START, pad) == "Start" && menu_button(below, id) == below, who + ": built in");
+            built_in_pad = nullptr;
+            SDL_CloseGamepad(pad); SDL_CloseJoystick(joy); SDL_DetachVirtualJoystick(id);
+        }
+        SDL_Quit();
+    }
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);
     return bad != 0;
 }

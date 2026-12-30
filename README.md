@@ -16,7 +16,8 @@ Up to version 0.0.4 the app was called Crystal32. See [Coming from Crystal32](#c
 - Emulates the SM5A, SM510, SM511 and SM512 chips instruction by instruction, with their sound
 - 56 games checked: picture, sound, every button, saving and clock
 - Library with a picture of each game, and search
-- Whole device, or only the LCD, cut out cleanly without its frame
+- Whole device, or only its screen, cut out cleanly without the frame
+- With a controller: a drawing of it shows what each button does, with the names printed on yours
 - Two displays: the game on one, a controller cut from your artwork of the device on all of the other. Fold-out units can also be split at the hinge
 - Nothing but the game while playing; everything else is in a menu that pauses it
 - Keyboard, controller, mouse and touch; every key and button can be changed
@@ -86,17 +87,16 @@ Touch buttons are cut from the artwork of the device you are playing, with its p
 
 Games whose artwork does not show all their buttons, and games without artwork, use the plain ones. If there is artwork, they have the device's colour behind them.
 
-More keys: V next artwork view, K button guide, M mute, - and = volume, F2 light or dark, F11 full screen.
+More keys: V next artwork version, K button guide, M mute, - and = volume, F2 light or dark, F11 full screen.
 
 ## The menu
 
 The game waits while the menu is open. It works with the D-pad, the keyboard, the mouse and touch. On a computer, move the mouse to see the menu button. On phones without a controller it stays in the corner.
 
 - **Restart game**: back to the time display, before Game A or Game B is chosen. The high score, the alarm and the clock are kept
-- **Layout**: see below
-- **Controls**: change any key or button
-- **Settings**: artwork view and import, theme, what is around the game, unlit LCD shapes, volume, touch buttons, button hints
-- **Swap screens**, with two displays
+- **Screens**: see below
+- **Controls**: change any key or button. With a controller, **Show buttons** opens the drawing to try them, and **Letters on the controller** sets what is printed on it
+- **Settings**: import artwork, theme, unlit shapes, volume, touch buttons, button hints, buttons at the start
 - **Time** and **Alarm**: the unit's own buttons. After Alarm, the play buttons set the hour and the minute, as on the unit
 - **Reset (ACL)**: as if the batteries were new. It clears the high score and the alarm, so it always asks first, also when you press ACL on the unit or a key for it
 - **Game list**: leave the game, which is saved. In a game that another app started, this is **Close game**
@@ -105,29 +105,42 @@ Tap outside the menu, or press Back, to go on playing.
 
 The **button hints** are a quiet row with the names of the buttons this game uses, for the controller or keyboard you are holding. The picture makes room for it.
 
+## What each button does
+
+With a controller connected, a drawing of it shows the buttons the game uses, always as you have set them. It appears in the game list on the second display, when a game starts, and on the second display while the game is paused.
+
+- **Settings > Show buttons at start**: the first time for each game, every time, or never. Any button or tap closes it, and does nothing in the game. **Close by itself** does that after 3 or 5 seconds.
+- The names are those of your controller: Xbox, Nintendo or PlayStation. With several, the one used last counts. Where the app cannot know them, as on handhelds with buttons of their own, it shows only the places; **Letters on the controller** sets them.
+- In menus, A is OK and B is Back, wherever they are. On PlayStation and unknown controllers the lower button is OK and the right one Back. In games only the place of a button counts.
+
 ## The clock
 
 The units are clocks too. Beep & Watch sets each one to the time of your device, also after a reset or a journey to another time zone. A new unit shows all its LCD shapes until you press a button, like the real one. If you set a clock by hand, it stays as you set it until the game is opened again. **Settings > Set clocks automatically**, in the library, turns this off; then you set each clock yourself, and it keeps running while the app is closed.
 
 ## Settings in the library
 
-**Settings** at the top of the library has everything that is not about one game: the settings above, the standard layout for games with one screen and with two, controls for all games, artwork import, the game folders, the clocks, starting games from other apps, and updates. With the D-pad or arrows, go up from the first row of games to reach it. Removing a game folder only takes it out of the library; your files stay.
+**Settings** at the top of the library has everything that is not about one game: the settings above, the screens for games with one screen and with two, controls for all games, artwork import, the game folders, the clocks, starting games from other apps, and updates. With the D-pad or arrows, go up from the first row of games to reach it. Removing a game folder only takes it out of the library; your files stay.
 
-## Layouts
+## Screens
 
-**Menu > Layout** lists them, each with a small drawing of what goes where, and shows your choice behind the menu at once. The button for the next layout goes through the same list. Each game remembers its own. **Use for all** in the menu makes the current one the standard for that kind of game.
+**Menu > Screens** has everything about where the picture goes, with a small drawing of the result. The game changes at once while you choose. Each game remembers its own; **Use for all** makes the current choice the standard for that kind of game. The library's settings have the same page for all games with one screen and for all with two.
 
 | | Choices |
 |---|---|
-| One display | Whole device, or LCD only |
-| Two displays, game with one LCD | The LCD large on one display, with **touch buttons**, the whole device or nothing on the other. Or the whole device, with touch buttons or nothing |
-| Two displays, fold-out game | Both LCDs on one display, above each other or side by side, with touch buttons on the other. Or split at the hinge, as LCDs only or as the whole device, at the same size on both displays or as large as each allows |
+| One display | **Screen**: full screen, full screen with device, or whole device |
+| Two displays, game with one screen | **Top screen**: full screen, full screen with device, or whole device. **Bottom screen**: touch buttons, whole device, or nothing |
+| Two displays, fold-out game | **Game**: both on top, side by side on top, split at the hinge, or whole device. The last two at the same size on both displays, or as large as each allows |
 
-**Settings > Around the game** is black, the app's colour, or **Device**: the unit itself around the LCD of a one-screen game, as far as the display reaches. The LCD keeps its place and size.
+- **Full screen with device** puts the unit itself around the game's screen, as far as the display reaches. The screen keeps its place and size. It is for games with one screen, and on one display only without touch buttons.
+- **Background** is black or the app's colour, wherever no picture is.
+- **Swap screens** exchanges the two displays, and **Use both screens** turns the second one off.
+- **Artwork version** is there when your artwork has other versions of the same picture, such as fan art or another colour.
 
-Side-by-side units (Mario Bros., Rain Shower, Life Boat) stay together on the game display, because their picture runs from one LCD into the other. The rest works as for games with one LCD.
+The button for the next layout goes through the choices for the game's own screen.
 
-The app asks the system for the real size of the displays, and knows those of the AYN Thor. If the halves of a unit do not match on your device, use **Settings > Size of the lower half**.
+Side-by-side units (Mario Bros., Rain Shower, Life Boat) stay together on the game display, because their picture runs from one screen into the other. The rest works as for games with one screen.
+
+The app asks the system for the real size of the displays, and knows those of the AYN Thor. If the halves of a unit do not match on your device, use **Screens > Size of the lower half**.
 
 ## Updates
 

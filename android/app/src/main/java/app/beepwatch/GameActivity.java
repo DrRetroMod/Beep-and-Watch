@@ -66,6 +66,18 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
         if (what != null && !mBrokenLibraries) nativeGame(what);
     }
 
+    /** The controller that is part of this handheld, as "vendor:product", or "": it may pass for another make. It was there first. */
+    static String builtInPad() {
+        if (!(android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " " + android.os.Build.DEVICE).toLowerCase(java.util.Locale.ROOT).contains("thor")) return "";
+        android.view.InputDevice first = null;
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            final android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+            if (d == null || d.isVirtual() || (d.getSources() & android.view.InputDevice.SOURCE_GAMEPAD) != android.view.InputDevice.SOURCE_GAMEPAD) continue;
+            if (first == null || d.getId() < first.getId()) first = d;
+        }
+        return first == null ? "" : first.getVendorId() + ":" + first.getProductId();
+    }
+
     /** Back to the app that started the game. */
     static void leave() {
         final GameActivity a = self;

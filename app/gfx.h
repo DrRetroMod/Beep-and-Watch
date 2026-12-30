@@ -21,7 +21,7 @@ struct Halo {
 };
 
 enum class Weight { Medium, SemiBold };
-enum class Icon { None, Resume, Layout, Controls, Settings, Swap, Restart, Reset, Games, Close, Theme, Sun, Moon, Around, Lcd, Volume, OneScreen, TwoScreens, Displays, Touch, Style, Hints,
+enum class Icon { None, Resume, Layout, Controls, Settings, Swap, Restart, Reset, Games, Close, Theme, Sun, Moon, Around, Lcd, Volume, OneScreen, TwoScreens, Displays, Upper, Lower, Touch, Style, Hints,
     Folder, Import, Launch, Clock, Bell, Search, About, Picture, Match, File, Check, Back, Plus, Minus, Left, Right };
 
 class Gfx {

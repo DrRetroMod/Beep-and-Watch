@@ -397,7 +397,7 @@ int main(int argc, char** argv) {
         else if (o == "--after") after = float(std::atof(next().c_str()));
         else if (o == "--size") std::sscanf(next().c_str(), "%dx%d", &ww, &wh);
         else if (o == "--key") { const auto v = next(); const auto p = v.find(':'); if (p != std::string::npos) typed.push_back({float(std::atof(v.c_str())), v.substr(p + 1)}); }
-        else if (o == "--second") { int sw = 0, sh = 0; float k = 1; if (std::sscanf(next().c_str(), "%dx%d@%f", &sw, &sh, &k) >= 2) second_fake(sw, sh, k); }
+        else if (o == "--second") { int sw = 0, sh = 0; float k = 1, dpi = 160, own = 160; if (std::sscanf(next().c_str(), "%dx%d@%f/%f/%f", &sw, &sh, &k, &dpi, &own) >= 2) second_fake(sw, sh, k, dpi, own); } // and how fine it is, and the main one
         else if (o == "--scale") ui_scale = float(std::atof(next().c_str())); // as if the display had this one
         else if (o == "--touch") a.as_touch = true;
         else if (o == "--back-key") a.back_key = true;
@@ -485,7 +485,7 @@ int main(int argc, char** argv) {
     if (!art_folder.empty()) for (auto& [id, z] : App::scan({art_folder})) if (!z.second.empty()) a.extra_art[id] = z.second;
     int iw = 0, ih = 0;
     SDL_GetRenderOutputSize(a.r, &iw, &ih);
-    a.w = float(iw); a.h = float(ih);
+    a.w = float(iw); a.h = float(ih); a.window_w = a.w; a.window_h = a.h;
     a.load_index();
     if (!extra.empty()) { // command line: scan now
         for (auto& f : extra) if (std::find(a.folders.begin(), a.folders.end(), f) == a.folders.end()) a.folders.push_back(f);
@@ -638,6 +638,9 @@ int main(int argc, char** argv) {
                 pads.push_back(pad);
 #ifdef __ANDROID__
                 map_triggers(pad);
+                static std::string own;
+                own = android_built_in_pad();
+                built_in_pad = [](SDL_Gamepad* p) { return !own.empty() && own == std::to_string(SDL_GetGamepadVendor(p)) + ":" + std::to_string(SDL_GetGamepadProduct(p)); };
 #endif
 #ifndef GW_IOS // it may report one that nobody holds: wait until it is used
                 if (!App::real_pad(e.gdevice.which)) return;
@@ -748,9 +751,11 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (name == "spots") { std::printf("SPOTS %s:%s\n", start.c_str(), play ? play->spots().c_str() : ""); std::fflush(stdout); when = -1; continue; }
+                if (name.rfind("helpertest", 0) == 0) { std::printf("%s: %s\n", play ? start.c_str() : "list", (play ? play->helper_test() : lib.helper_test(name.size() > 11 ? name.substr(11) : "")).c_str()); std::fflush(stdout); when = -1; continue; }
                 if (name == "sizes") { std::printf("%s: %s\n", start.c_str(), play ? play->sizes().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "heldtest") { std::printf("%s: %s\n", start.c_str(), play ? play->held_test().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "where") { std::printf("%s%s\n", (play ? play->where() : lib.where()).c_str(), a.panel ? (" panel:" + a.panel->title).c_str() : ""); std::fflush(stdout); when = -1; continue; }
+                if (name == "versions" && play) { std::printf("%s %s\n", start.c_str(), play->versions_test().c_str()); std::fflush(stdout); when = -1; continue; }
                 if (name == "menutest") { std::printf("%s: %s\n", start.empty() ? "library" : start.c_str(), (play ? play->menu_test() : lib.menu_test()).c_str()); std::fflush(stdout); when = -1; continue; }
                 if (std::sscanf(name.c_str(), "drag@%f,%f", &cx, &cy) == 2) { // drag@X,Y>X,Y: press at the first, let go at the second
                     float ex = cx, ey = cy;
@@ -779,11 +784,18 @@ int main(int argc, char** argv) {
                         desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
                         desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
                         desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+                        if (name == "pad@xbox") desc.vendor_id = 0x045e, desc.product_id = 0x028e;
+                        else if (name == "pad@xboxone") desc.vendor_id = 0x045e, desc.product_id = 0x02ea;
+                        else if (name == "pad@ps4") desc.vendor_id = 0x054c, desc.product_id = 0x09cc;
+                        else if (name == "pad@playstation") desc.vendor_id = 0x054c, desc.product_id = 0x0ce6;
+                        else if (name == "pad@switch") desc.vendor_id = 0x057e, desc.product_id = 0x2009;
                         vpad = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&desc));
                         if (!vpad) SDL_Log("virtual controller: %s", SDL_GetError());
                     }
                     const std::string b = name.substr(4);
-                    if (b.size() > 1 && (b.back() == '+' || b.back() == '-')) { // an axis, such as lefttrigger+
+                    if (b == "connect" || b == "xbox" || b == "xboxone" || b == "ps4" || b == "playstation" || b == "switch") {}
+                    else if (b == "remove") { const auto id = SDL_GetJoystickID(vpad); SDL_CloseJoystick(vpad); vpad = nullptr; SDL_DetachVirtualJoystick(id); }
+                    else if (b.size() > 1 && (b.back() == '+' || b.back() == '-')) { // an axis, such as lefttrigger+
                         const int axis = SDL_GetGamepadAxisFromString(b.substr(0, b.size() - 1).c_str());
                         SDL_SetJoystickVirtualAxis(vpad, axis, b.back() == '+' ? 32000 : -32000);
                         pad_ups.push_back({t + down, -1 - axis});
@@ -841,7 +853,8 @@ int main(int argc, char** argv) {
             if (std::memcmp(&room, &now_room, sizeof room) || a.w != float(room.w) || a.h != float(room.h) || a.s != scale) a.redraw();
             room = now_room;
             a.w = float(room.w); a.h = float(room.h);
-            a.s = scale;
+            a.window_w = a.w; a.window_h = a.h;
+            a.s = scale; a.window_s = scale;
             a.poll_second();
             if (!play && !splash && !finding) a.updates_tick();
             const bool news = play ? play->tick(dt) : lib.tick(dt), last_picture = !snap.empty() && t > after;

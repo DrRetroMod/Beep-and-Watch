@@ -63,7 +63,8 @@ void App::load_settings() {
     guide[0] = true;
 #endif
     usual[0].device = false;
-    usual[1] = {false, false, Beside::Buttons, Place::Best};
+    usual[1] = {false, false, Beside::Buttons, Place::Stacked};
+    bool device_around = false; // up to 0.0.5: one setting for all, and only with black
     bool lcds = false, large = false, layouts_known = false;
     int layouts_since = 0;
     std::ifstream f(fs::u8path(pref + "settings.txt"));
@@ -89,15 +90,18 @@ void App::load_settings() {
         else if (k == "noted") noted.insert(v);
         else if (k == "black") black = v == "1";
         else if (k == "device_around") device_around = v == "1";
+        else if (k == "buttons_at_start") { int how = 0; std::sscanf(v.c_str(), "%d %d", &how, &start_shuts); at_start = AtStart(std::clamp(how, 0, 2)); start_shuts = start_shuts == 3 || start_shuts == 5 ? start_shuts : 0; }
+        else if (k == "buttons_shown") start_shown.insert(v);
+        else if (k == "letters") { char id[40]; int l = 0; if (std::sscanf(v.c_str(), "%39s %d", id, &l) == 2 && l > 0 && l <= int(Letters::None)) all_letters()[id] = l; }
         else if (k == "match") match = std::clamp(float(std::atof(v.c_str())), .7f, 1.4f);
         else if (k == "layouts") layouts_since = std::atoi(v.c_str());
         else if (k == "layout") {
             char id[64];
-            int kind = 0, device = 0, fill = 0, beside = 0, place = int(Place::Split);
-            if (std::sscanf(v.c_str(), "%63[^/]/%d %d %d %d %d", id, &kind, &device, &fill, &beside, &place) < 5 || kind < 0 || kind > 3 || beside < 0 || beside > 3 || (beside == 3 && device)) continue;
+            int kind = 0, device = 0, fill = 0, beside = 0, place = int(Place::Split), around = 0;
+            if (std::sscanf(v.c_str(), "%63[^/]/%d %d %d %d %d %d", id, &kind, &device, &fill, &beside, &place, &around) < 5 || kind < 0 || kind > 3 || beside < 0 || beside > 3 || (beside == 3 && device && layouts_since < 5)) continue;
             if (beside == 0) beside = int(Beside::Buttons); // up to 0.0.3: a display full of button names
-            if (kind != 1 || device || fill || place < 0 || place > 3) place = int(Place::Split);
-            const Layout l{device != 0, fill != 0, Beside(beside), Place(place)};
+            if (kind != 1 || device || (fill && layouts_since < 5) || place < 0 || place > 3) place = int(Place::Split);
+            const Layout l{device != 0, fill != 0, Beside(beside), Place(place) == Place::Best ? Place::Stacked : Place(place), around != 0};
             if (std::string(id) == "*") usual[kind] = l; else layouts[id + ("/" + std::to_string(kind))] = l;
             layouts_known = true;
         }
@@ -111,7 +115,12 @@ void App::load_settings() {
 #ifndef GW_MOBILE
         guide[0] = show_keys;
 #endif
-    } else if (layouts_since < 4 && usual[1] == Layout{true, false, Beside::Buttons, Place::Split}) usual[1].place = Place::Best, usual[1].device = false; // the standard until 0.0.3 was written down too
+    } else if (layouts_since < 4 && usual[1] == Layout{true, false, Beside::Buttons, Place::Split}) usual[1].place = Place::Stacked, usual[1].device = false; // the standard until 0.0.3 was written down too
+    if (layouts_since < 5 && black && device_around) {
+        const auto put = [](Layout& l) { l.around = !l.device; };
+        for (int i : {0, 2}) put(usual[i]);
+        for (auto& [who, l] : layouts) if (who.back() == '0' || who.back() == '2') put(l);
+    }
 }
 
 void App::save_settings() {
@@ -119,14 +128,17 @@ void App::save_settings() {
     for (auto& d : folders) f << "folder " << d << "\n";
     f << "volume " << volume << "\nghost " << ghost << "\nkeys " << (show_keys ? 1 : 0) << "\nswap " << int(swap[0]) << ' ' << int(swap[1]) << "\nonescreen " << (one_screen ? 1 : 0) << "\nstarts " << starts << "\nlast " << last_game << "\n";
     if (!mode_fixed) f << "theme " << (mode == Mode::Light ? "light" : mode == Mode::Dark ? "dark" : "system") << "\n";
-    f << "guide " << int(guide[0]) << ' ' << int(guide[1]) << "\nblack " << int(black) << "\ndevice_around " << int(device_around) << "\nmatch " << match << "\n";
+    f << "guide " << int(guide[0]) << ' ' << int(guide[1]) << "\nblack " << int(black) << "\nmatch " << match << "\n";
     f << "touch " << (touch_look == TouchLook::Panels ? "panels" : touch_look == TouchLook::Plain ? "plain" : "controller") << "\n";
     f << "updates " << int(update_auto) << ' ' << update_last << "\n";
     if (!update_skip.empty()) f << "skipupdate " << update_skip << "\n";
     f << "setclocks " << int(set_clocks) << "\n";
     for (auto& n : noted) f << "noted " << n << "\n";
-    const auto put = [&](const std::string& who, const Layout& l) { f << "layout " << who << ' ' << int(l.device) << ' ' << int(l.fill) << ' ' << int(l.beside) << ' ' << int(l.place) << "\n"; };
-    f << "layouts 4\n";
+    f << "buttons_at_start " << int(at_start) << ' ' << start_shuts << "\n";
+    for (auto& n : start_shown) f << "buttons_shown " << n << "\n";
+    for (auto& [id, l] : all_letters()) f << "letters " << id << ' ' << l << "\n";
+    const auto put = [&](const std::string& who, const Layout& l) { f << "layout " << who << ' ' << int(l.device) << ' ' << int(l.fill) << ' ' << int(l.beside) << ' ' << int(l.place) << ' ' << int(l.around) << "\n"; };
+    f << "layouts 5\n";
     for (int i = 0; i < 4; i++) put("*/" + std::to_string(i), usual[i]);
     for (auto& [who, l] : layouts) put(who, l);
     for (auto& [g, n] : players) f << "players " << g << ' ' << n << "\n";
@@ -238,7 +250,7 @@ void App::set_games(const Found& found, bool force) {
         e.info = g; e.rom = f->second.first; e.art = art_for(g->id, f->second.second);
         if (auto* old = entry(g->id)) {
             if (old->rom == e.rom && old->art == e.art) {
-                e.thumb = std::move(old->thumb); e.halo = std::move(old->halo);
+                e.thumb = std::move(old->thumb); e.halo = std::move(old->halo); e.unit = old->unit;
                 e.thumb_wanted = old->thumb_wanted; e.thumb_read = old->thumb_read; e.thumb_known = old->thumb_known;
                 e.thumb_stale = old->thumb_stale; // not thumb_failed: it may work now, nor thumb_checked
             } else { fs::remove(fs::u8path(thumb_path(*g)), ec); fs::remove(fs::u8path(thumb_note(*g)), ec); } // new files, new picture
@@ -423,7 +435,7 @@ bool App::panel_event(const SDL_Event& e) {
         }
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        switch (e.gbutton.button) {
+        switch (menu_button(e.gbutton.button, e.gbutton.which)) {
         case SDL_GAMEPAD_BUTTON_DPAD_UP: move(-1); break;
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: move(1); break;
         case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: pick(panel->sel); break;
@@ -602,6 +614,9 @@ void App::show_thumb(Entry& e, const Pixels& px) {
     SDL_SetTextureBlendMode(t.get(), SDL_BLENDMODE_BLEND_PREMULTIPLIED);
     e.thumb = std::move(t);
     e.halo = Halo::make(r, px.rgba.data(), px.w, px.h, px.w * 4);
+    int x0 = px.w, y0 = px.h, x1 = 0, y1 = 0;
+    for (int y = 0; y < px.h; y++) for (int x = 0; x < px.w; x++) if (px.rgba[(size_t(y) * px.w + x) * 4 + 3] > 40) x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+    e.unit = x1 > x0 ? SDL_FRect{float(x0) / px.w, float(y0) / px.h, float(x1 - x0) / px.w, float(y1 - y0) / px.h} : SDL_FRect{0, 0, 1, 1};
     second_dirty = true;
     redraw();
 }
@@ -677,11 +692,11 @@ void App::run_finished() {
     if (!now.empty()) redraw();
 }
 
-bool App::button(const SDL_FRect& b, const std::string& label, bool on) {
+bool App::button(const SDL_FRect& b, const std::string& label, bool on, float high) {
     const bool hot = hover(b);
     const Color inside = on ? theme.ink : hot ? theme.raised : theme.back;
     g->outline(b, 6 * s, std::max(1.f, 1.5f * s), theme.ink, inside);
-    const float size = 15 * s;
+    const float size = high * s;
     g->text(label, b.x + (b.w - g->text_width(label, size, Weight::SemiBold)) / 2, b.y + (b.h - size) / 2, size, on ? theme.back : theme.ink, Weight::SemiBold);
     return hot && clicked;
 }
@@ -762,6 +777,25 @@ bool App::real_pad(SDL_JoystickID id) {
         || SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_WEST) || SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
 #else
     return SDL_GetGamepadFromID(id) != nullptr;
+#endif
+}
+
+SDL_JoystickID App::helper_pad() const {
+    const auto fit = [](SDL_JoystickID id) { // some devices only say that they are a controller
+        SDL_Gamepad* p = id ? SDL_GetGamepadFromID(id) : nullptr;
+        return p && real_pad(id) && (SDL_GamepadHasButton(p, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || SDL_GamepadHasAxis(p, SDL_GAMEPAD_AXIS_LEFTX)) && SDL_GamepadHasButton(p, SDL_GAMEPAD_BUTTON_SOUTH) && SDL_GamepadHasButton(p, SDL_GAMEPAD_BUTTON_EAST);
+    };
+    if (fit(last_pad)) return helper_last_ = last_pad;
+    if (fit(helper_last_)) return helper_last_; // a key was pressed in between
+#ifdef GW_IOS // may report one that nobody holds
+    return 0;
+#else
+    int n = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&n);
+    const auto* one = ids ? std::find_if(ids, ids + n, fit) : nullptr;
+    const SDL_JoystickID id = one && one != ids + n ? *one : 0;
+    SDL_free(ids);
+    return id;
 #endif
 }
 

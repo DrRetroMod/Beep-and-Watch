@@ -43,6 +43,18 @@ private:
     std::map<std::string, std::map<int, std::vector<int>>> table_[2]; // game ("": all) -> slot -> sources
 };
 
+// What is printed on the four buttons. The user can say so for each controller where SDL has it wrong or does not know.
+// Swapped: A on the right as on Right, but the buttons report their letters rather than their places.
+enum class Letters { Auto, Below, Right, Swapped, Shapes, None };
+Letters letters_of(SDL_Gamepad* pad);
+void set_letters(SDL_Gamepad* pad, Letters l);
+bool letters_known(SDL_Gamepad* pad);
+std::string letters_name(SDL_Gamepad* pad);  // for the setting
+// In menus OK is the button with the A on it and Back the one with the B, wherever they are; without them the lower and the
+// right one. Returns SDL_GAMEPAD_BUTTON_SOUTH for OK, _EAST for Back, and any other button as it is. Games go by the places.
+int menu_button(int button, SDL_JoystickID which);
+extern bool (*built_in_pad)(SDL_Gamepad*);   // part of a handheld: often passes for an Xbox controller, so its names are not known
+std::map<std::string, int>& all_letters(); // controller -> Letters, to be kept
 std::string source_name(Device d, int source, SDL_Gamepad* pad = nullptr);
 
 // Controllers SDL has no layout for get a usual one, so they work at once.

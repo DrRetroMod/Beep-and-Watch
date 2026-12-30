@@ -31,6 +31,8 @@ const char* strokes(Icon i) {
     case Icon::OneScreen: return "B 2.5 5 19 14 3 F 8 9 8 6 1";
     case Icon::TwoScreens: return "B 4 2.5 16 8.5 2 B 4 13 16 8.5 2 L 6.5 11 6.5 13 L 17.5 11 17.5 13";
     case Icon::Displays: return "B 2.5 4 19 9 2 F 5.5 7 13 3 .6 B 5.5 16 13 5 1.5 F 8.3 17.8 7.4 1.4 .4";
+    case Icon::Upper: return "F 2.5 4 19 9 2 B 5.5 16 13 5 1.5"; // of two displays
+    case Icon::Lower: return "B 2.5 4 19 9 2 F 5.5 16 13 5 1.5";
     case Icon::Touch: return "D 12 12 3.2 C 12 12 8.2";
     case Icon::Style: return "P 12 3 10 6.4 10 6.4 6.6 9.8 6.6 9.8 10 13.2 10 13.2 13.4 9.8 13.4 9.8 16.8 6.4 16.8 6.4 13.4 3 13.4 C 18.3 11.7 2.9";
     case Icon::Hints: return "B 3 4.5 18 13 3 L 7.5 9 16.5 9 L 7.5 13 13 13 P 3 7 17 12 17 7 21.5";

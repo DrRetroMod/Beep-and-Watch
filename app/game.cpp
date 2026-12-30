@@ -16,15 +16,144 @@ bool named(const char* games, const char* id) {
     return !*games || all.find(" " + std::string(std::strncmp(id, "gnw_", 4) ? id : id + 4) + " ") != std::string::npos;
 }
 
-std::string view_label(std::string n) {
-    constexpr const char* words[][2] = {{"Unit and Backdrop", "With backdrop"}, {"Unit Only", "Device only"}, {"Backgrounds Only", "Screens only"}, {"Background Only", "Screen only"}, {" (No Shadow)", ", no shadow"}, {" (No Reflection)", ", no reflection"}};
-    for (auto& w : words) if (const auto at = n.find(w[0]); at != std::string::npos) n.replace(at, std::char_traits<char>::length(w[0]), w[1]);
-    return n;
-}
-
 bool is_screen_view(const gw::View& v) {
     if (v.name.rfind("Background Only", 0) == 0 || v.name.rfind("Backgrounds Only", 0) == 0) return true; // as the usual packs name them
     return std::none_of(v.items.begin(), v.items.end(), [](const gw::LayoutItem& i) { return !i.image.empty(); }); // the plain LCD
+}
+
+namespace {
+struct Words { std::string rest; bool backdrop = false, less = false; }; // less: without shadow, reflection or the frame, which is cut off anyway
+Words words_of(std::string n) {
+    Words w;
+    for (auto& c : n) if (c >= 'A' && c <= 'Z') c += 32;
+    const auto cut = [&](const char* what) { const auto at = n.find(what); if (at == std::string::npos) return false; n.replace(at, std::strlen(what), " "); return true; };
+    w.less = cut("no shadow") | cut("no reflection") | cut("no frame");
+    w.backdrop = cut("unit and backdrop") || cut("full unit") || cut("and backdrop");
+    for (const char* what : {"unit only", "backgrounds only", "background only", "background scan", "unit"}) if (cut(what)) break;
+    const bool near = cut("partial zoom") || cut("zoomed");
+    // what is left, without the signs between
+    std::string part;
+    const auto end = [&] {
+        while (!part.empty() && (part.back() == ' ' || part.back() == '-')) part.pop_back();
+        if (!part.empty()) w.rest += (w.rest.empty() ? "" : ", ") + part;
+        part.clear();
+    };
+    for (char c : n) {
+        if (c == '(' || c == ')' || (c == '-' && (part.empty() || part.back() == ' '))) end();
+        else if (c != ' ' || (!part.empty() && part.back() != ' ')) part += c;
+    }
+    end();
+    if (const auto at = w.rest.find(", fan art"); at != std::string::npos) w.rest.erase(at); // what it changes says more
+    if (near) w.rest += w.rest.empty() ? "close-up" : " close-up";
+    return w;
+}
+
+// A view as it is drawn, very small, with nothing on the LCD or with all of it lit, which shows the colours over it.
+constexpr int kPw = 96, kPh = 64;
+std::vector<float> print_of(const GameData& d, bool screen, bool lit) {
+    const auto& v = d.views[size_t(d.view)];
+    gw::RectF b = v.bounds;
+    if (screen) { // that is all of it that is shown
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (auto& it : v.items) if (it.screen >= 0) { x0 = std::min(x0, it.bounds.x); y0 = std::min(y0, it.bounds.y); x1 = std::max(x1, it.bounds.x + it.bounds.w); y1 = std::max(y1, it.bounds.y + it.bounds.h); }
+        b = {x0, y0, x1 - x0, y1 - y0};
+    }
+    constexpr int n = 3;
+    std::vector<float> out(size_t(kPw * kPh * 3), 0);
+    const float k = std::max(b.w / kPw, b.h / kPh), left = b.x + b.w / 2 - k * kPw / 2, top = b.y + b.h / 2 - k * kPh / 2;
+    for (int py = 0; py < kPh * n; py++) for (int px = 0; px < kPw * n; px++) {
+        const float x = left + (px + .5f) * k / n, y = top + (py + .5f) * k / n;
+        if (x < b.x || y < b.y || x >= b.x + b.w || y >= b.y + b.h) continue;
+        float c[3] = {0, 0, 0};
+        for (auto& it : v.items) {
+            float u = (x - it.bounds.x) / it.bounds.w, w = (y - it.bounds.y) / it.bounds.h;
+            if ((it.screen >= 0 && !lit) || it.port >= 0 || u < 0 || w < 0 || u >= 1 || w >= 1) continue;
+            float s[4] = {it.color[0], it.color[1], it.color[2], it.color[3]};
+            if (it.screen >= 0) { for (float& x : c) x = .85f; continue; }
+            if (!it.image.empty()) {
+                const auto f = d.images.find(it.image);
+                if (f == d.images.end()) continue;
+                const auto& m = f->second;
+                if (it.flip_x) u = 1 - u;
+                if (it.flip_y) w = 1 - w;
+                const int ix = int(u * m.full_w) - m.x, iy = int(w * m.full_h) - m.y;
+                if (ix < 0 || iy < 0 || ix >= m.w || iy >= m.h) continue;
+                const uint8_t* p = m.rgba.data() + (size_t(iy) * m.w + ix) * 4;
+                for (int i = 0; i < 4; i++) s[i] *= p[i] / 255.f;
+            }
+            for (int i = 0; i < 3; i++) switch (it.blend) {
+            case gw::Blend::None: c[i] = s[i]; break;
+            case gw::Blend::Multiply: c[i] *= s[i]; break;
+            case gw::Blend::Add: c[i] = std::min(1.f, c[i] + s[i] * s[3]); break;
+            default: c[i] = c[i] * (1 - s[3]) + s[i] * s[3];
+            }
+        }
+        for (int i = 0; i < 3; i++) out[size_t((py / n * kPw + px / n) * 3 + i)] += c[i] / (n * n);
+    }
+    return out;
+}
+
+float difference(const std::vector<float>& a, const std::vector<float>& b) { // the part of the picture that anyone would call another one
+    int n = 0;
+    for (size_t i = 0; i < a.size(); i += 3) n += std::max({std::abs(a[i] - b[i]), std::abs(a[i + 1] - b[i + 1]), std::abs(a[i + 2] - b[i + 2])}) > .12f;
+    return float(n) / (kPw * kPh);
+}
+}
+
+std::string version_name(const std::string& view) {
+    const auto w = words_of(view);
+    std::string n = w.rest;
+    if (n.empty()) return w.backdrop ? "With backdrop" : "Standard";
+    if (n[0] >= 'a' && n[0] <= 'z') n[0] -= 32;
+    return n + (w.backdrop ? ", with backdrop" : "");
+}
+
+std::vector<Version> versions_of(const GameData& d, bool screen, const std::string& art_zip, std::string* report) {
+    std::vector<Version> r;
+    for (size_t i = 0; i < d.views.size(); i++) {
+        const auto& v = d.views[i];
+        if (is_screen_view(v) != screen || std::none_of(v.items.begin(), v.items.end(), [](auto& it) { return it.screen >= 0; }) || std::none_of(v.items.begin(), v.items.end(), [](auto& it) { return !it.image.empty(); })) continue; // a closed lid, the plain LCD
+        const Version x{int(i), version_name(v.name)};
+        const auto same = std::find_if(r.begin(), r.end(), [&](auto& o) { return o.name == x.name; });
+        if (same == r.end()) r.push_back(x);
+        else if (words_of(d.views[size_t(same->view)].name).less && !words_of(v.name).less) same->view = x.view;
+    }
+    if (!screen) r.erase(std::remove_if(r.begin(), r.end(), [&](auto& x) { // a scan of what is behind the LCD
+        if (x.name == "Standard" || x.name == "With backdrop") return false;
+        const auto& v = d.views[size_t(x.view)];
+        float area = 0;
+        for (auto& it : v.items) if (it.screen >= 0) area += it.bounds.w * it.bounds.h;
+        return area > v.bounds.w * v.bounds.h * .6f;
+    }), r.end());
+    // Other colours without a backdrop, where there is such a view
+    constexpr const char* with = ", with backdrop";
+    for (size_t i = r.size(); i-- > 0;) if (const auto at = r[i].name.find(with); at != std::string::npos) {
+        const std::string plain = r[i].name.substr(0, at);
+        if (std::any_of(r.begin(), r.end(), [&](auto& o) { return o.name == plain; })) r.erase(r.begin() + long(i)); else r[i].name = plain;
+    }
+    // The backdrop is only a sheet behind the same device, which makes it smaller
+    if (std::any_of(r.begin(), r.end(), [](auto& o) { return o.name == "Standard"; })) r.erase(std::remove_if(r.begin(), r.end(), [](auto& o) { return o.name == "With backdrop"; }), r.end());
+    const auto rank = [](const Version& v) { return v.name != "Standard"; };
+    std::stable_sort(r.begin(), r.end(), [&](auto& a, auto& b) { return rank(a) < rank(b); });
+    if (r.size() < 2) return r;
+    GameData one;
+    one.info = d.info;
+    one.views = d.views;
+    std::vector<std::vector<float>> prints;
+    std::vector<Version> out;
+    for (auto& x : r) {
+        one.view = x.view;
+        load_view_images(one, art_zip, 500);
+        auto p = print_of(one, screen, false);
+        const auto on = print_of(one, screen, true);
+        p.insert(p.end(), on.begin(), on.end());
+        float least = 1;
+        for (auto& o : prints) least = std::min(least, difference(o, p));
+        const bool other = least > .003f;
+        if (report) *report += " [" + x.name + (prints.empty() ? "" : " " + std::to_string(int(least * 1000))) + (other ? "" : " SAME") + "]";
+        if (other) { prints.push_back(p); out.push_back(x); }
+    }
+    return out;
 }
 
 void load_view_images(GameData& d, const std::string& art_zip, int quality) {

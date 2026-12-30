@@ -11,6 +11,7 @@ void android_start(App& a);
 void android_stop();
 void android_pick_folder(bool artwork);
 void android_pick_art();
+std::string android_built_in_pad(); // vendor:product of the controller that is part of the handheld, where the model is known
 void android_leave(); // back to the app that was open before
 std::string android_name(const std::string& uri); // what its owner calls the file
 void android_install(const std::string& apk); // hands it to the system, which asks the user

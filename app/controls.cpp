@@ -357,13 +357,93 @@ void Controls::save(const std::string& file) const {
     if (!f || ec) SDL_Log("controls.txt could not be saved");
 }
 
+static std::string pad_id(SDL_Gamepad* pad) {
+    if (!pad) return "";
+    char t[33];
+    SDL_GUIDToString(SDL_GetGamepadGUIDForID(SDL_GetGamepadID(pad)), t, sizeof t);
+    return t;
+}
+std::map<std::string, int>& all_letters() { static std::map<std::string, int> all; return all; }
+Letters letters_of(SDL_Gamepad* pad) {
+    const auto& all = all_letters();
+    if (!pad || all.empty()) return Letters::Auto;
+    const auto i = all.find(pad_id(pad));
+    return i == all.end() ? Letters::Auto : Letters(i->second);
+}
+void set_letters(SDL_Gamepad* pad, Letters l) {
+    if (!pad) return;
+    if (l == Letters::Auto) all_letters().erase(pad_id(pad)); else all_letters()[pad_id(pad)] = int(l);
+}
+
+bool (*built_in_pad)(SDL_Gamepad*) = nullptr;
+
+enum class Style { Plain, Xbox, Nintendo, PlayStation };
+static Style style_of(SDL_Gamepad* pad) {
+    if (!pad || (built_in_pad && built_in_pad(pad))) return Style::Plain;
+    switch (SDL_GetGamepadType(pad)) {
+    case SDL_GAMEPAD_TYPE_XBOX360: case SDL_GAMEPAD_TYPE_XBOXONE: return Style::Xbox;
+    case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: return Style::PlayStation;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return Style::Nintendo;
+    default: return Style::Plain; // SDL says A, B, X, Y of every controller it does not know, too
+    }
+}
+
+bool letters_known(SDL_Gamepad* pad) {
+    const Letters l = letters_of(pad);
+    return l == Letters::Auto ? style_of(pad) != Style::Plain : l != Letters::None;
+}
+
+std::string letters_name(SDL_Gamepad* pad) {
+    static const char* const names[] = {"", "A below, B right", "B below, A right", "B below, A right (swapped)", "Shapes", "None"};
+    const Letters l = letters_of(pad);
+    if (l != Letters::Auto) return names[int(l)];
+    const Style s = style_of(pad);
+    return s == Style::Xbox ? "Automatic (Xbox)" : s == Style::Nintendo ? "Automatic (Nintendo)" : s == Style::PlayStation ? "Automatic (PlayStation)" : "Automatic (not known)";
+}
+
+int menu_button(int button, SDL_JoystickID which) {
+    SDL_Gamepad* pad = SDL_GetGamepadFromID(which);
+    if (!letters_known(pad)) return button;
+    int ok = -1, back = -1;
+    for (int b : {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH}) {
+        const std::string l = source_name(kPad, b, pad);
+        if (l == "A") ok = b;
+        if (l == "B") back = b;
+    }
+    if (ok < 0 || back < 0) return button; // shapes
+    return button == ok ? SDL_GAMEPAD_BUTTON_SOUTH : button == back ? SDL_GAMEPAD_BUTTON_EAST : button == SDL_GAMEPAD_BUTTON_SOUTH || button == SDL_GAMEPAD_BUTTON_EAST ? -1 : button;
+}
+
+// What is printed on the others, where it is not L1, L2, R1, R2, Start and Select. Null: nothing else.
+static const char* other_name(int source, SDL_Gamepad* pad) {
+    const Style s = style_of(pad);
+    if (s == Style::Plain) return nullptr;
+    const auto type = SDL_GetGamepadType(pad);
+    const bool x = s == Style::Xbox, n = s == Style::Nintendo;
+    switch (source) {
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return x ? "LB" : n ? "L" : "L1";
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return x ? "RB" : n ? "R" : "R1";
+    case axis_source(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true): return x ? "LT" : n ? "ZL" : "L2";
+    case axis_source(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true): return x ? "RT" : n ? "ZR" : "R2";
+    case SDL_GAMEPAD_BUTTON_START: return n ? "+" : type == SDL_GAMEPAD_TYPE_XBOXONE ? "Menu" : type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5 ? "Options" : "Start";
+    case SDL_GAMEPAD_BUTTON_BACK: return n ? "-" : type == SDL_GAMEPAD_TYPE_XBOXONE ? "View" : type == SDL_GAMEPAD_TYPE_XBOX360 ? "Back" : type == SDL_GAMEPAD_TYPE_PS4 ? "Share" : type == SDL_GAMEPAD_TYPE_PS5 ? "Create" : "Select";
+    default: return nullptr;
+    }
+}
+
 std::string source_name(Device d, int source, SDL_Gamepad* pad) {
     if (d == kKeys) {
         const std::string n = SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(source), SDL_KMOD_NONE, false));
         return !n.empty() ? n : SDL_GetScancodeName(SDL_Scancode(source));
     }
+    if (const char* own = other_name(source, pad)) return own;
     switch (source) {
     case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_WEST: case SDL_GAMEPAD_BUTTON_NORTH:
+        if (const Letters l = letters_of(pad); l != Letters::Auto) {
+            const int i = source == SDL_GAMEPAD_BUTTON_SOUTH ? 0 : source == SDL_GAMEPAD_BUTTON_EAST ? 1 : source == SDL_GAMEPAD_BUTTON_WEST ? 2 : 3;
+            static const char* const is[4][4] = {{"A", "B", "X", "Y"}, {"B", "A", "Y", "X"}, {"Cross", "Circle", "Square", "Triangle"}, {"Lower button", "Right button", "Left button", "Upper button"}};
+            return is[l == Letters::Right ? 1 : l == Letters::Shapes ? 2 : l == Letters::None ? 3 : 0][i];
+        }
         switch (pad ? SDL_GetGamepadButtonLabel(pad, SDL_GamepadButton(source)) : SDL_GetGamepadButtonLabelForType(SDL_GAMEPAD_TYPE_STANDARD, SDL_GamepadButton(source))) {
         case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
         case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";

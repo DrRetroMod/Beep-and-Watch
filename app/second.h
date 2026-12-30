@@ -15,7 +15,7 @@ SecondInfo second_info();
 void second_present(const uint8_t* rgba, int w, int h, int pitch);
 std::vector<Touch> second_touches();
 void second_sizes(const DisplayInfo& own, const DisplayInfo& other, const std::string& model);
-void second_fake(int w, int h, float scale);            // desktop testing
+void second_fake(int w, int h, float scale, float dpi = 160, float main_dpi = 160);            // desktop testing
 void second_fake_touch(Touch t);
 bool second_fake_save(const std::string& png);
 } // namespace ui

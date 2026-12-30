@@ -1,4 +1,5 @@
 #include "app.h"
+#include "helper.h"
 #include "splash.h"
 #include <algorithm>
 #include <cmath>
@@ -36,7 +37,7 @@ void LibraryScreen::event(const SDL_Event& e) {
         return;
     }
     if (open_) {
-        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) settings_event(e.gbutton.button);
+        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) settings_event(menu_button(e.gbutton.button, e.gbutton.which));
         if (e.type == SDL_EVENT_MOUSE_WHEEL) list_.scroll -= e.wheel.y * 30 * a_.s;
         if (e.type == SDL_EVENT_KEY_DOWN) switch (e.key.scancode) {
         case SDL_SCANCODE_UP: settings_event(SDL_GAMEPAD_BUTTON_DPAD_UP); break;
@@ -51,7 +52,7 @@ void LibraryScreen::event(const SDL_Event& e) {
     }
     const bool head = head_ != Head::None;
     if (head || a_.games.empty()) { // the buttons at the top
-        const int k = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? e.gbutton.button : e.type == SDL_EVENT_KEY_DOWN ? e.key.scancode == SDL_SCANCODE_UP ? SDL_GAMEPAD_BUTTON_DPAD_UP : e.key.scancode == SDL_SCANCODE_DOWN ? SDL_GAMEPAD_BUTTON_DPAD_DOWN : e.key.scancode == SDL_SCANCODE_LEFT ? SDL_GAMEPAD_BUTTON_DPAD_LEFT : e.key.scancode == SDL_SCANCODE_RIGHT ? SDL_GAMEPAD_BUTTON_DPAD_RIGHT : e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER ? SDL_GAMEPAD_BUTTON_SOUTH : -1 : -1;
+        const int k = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? menu_button(e.gbutton.button, e.gbutton.which) : e.type == SDL_EVENT_KEY_DOWN ? e.key.scancode == SDL_SCANCODE_UP ? SDL_GAMEPAD_BUTTON_DPAD_UP : e.key.scancode == SDL_SCANCODE_DOWN ? SDL_GAMEPAD_BUTTON_DPAD_DOWN : e.key.scancode == SDL_SCANCODE_LEFT ? SDL_GAMEPAD_BUTTON_DPAD_LEFT : e.key.scancode == SDL_SCANCODE_RIGHT ? SDL_GAMEPAD_BUTTON_DPAD_RIGHT : e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER ? SDL_GAMEPAD_BUTTON_SOUTH : -1 : -1;
         if (head && (k == SDL_GAMEPAD_BUTTON_SOUTH || k == SDL_GAMEPAD_BUTTON_START)) { if (e.type != SDL_EVENT_KEY_DOWN || !e.key.repeat) { if (head_ == Head::Mode) a_.toggle_mode(); else open_settings(); } return; }
         if (head && (k == SDL_GAMEPAD_BUTTON_DPAD_LEFT || k == SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) { head_ = k == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? Head::Mode : Head::Settings; return; }
         if (k == SDL_GAMEPAD_BUTTON_DPAD_DOWN || k == SDL_GAMEPAD_BUTTON_EAST) { head_ = Head::None; return; }
@@ -92,7 +93,7 @@ void LibraryScreen::event(const SDL_Event& e) {
         }
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        switch (e.gbutton.button) {
+        switch (menu_button(e.gbutton.button, e.gbutton.which)) {
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT: move(-1); break;
         case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: move(1); break;
         case SDL_GAMEPAD_BUTTON_DPAD_UP: if (sel_ >= cols_) move(-cols_); else if (a_.asks.empty()) head_ = Head::Settings; break;
@@ -258,27 +259,103 @@ void LibraryScreen::library_frame(float dt) {
 void LibraryScreen::second_frame() {
     const auto list = visible();
     Entry* e = list.empty() ? nullptr : &a_.games[list[std::clamp(sel_, 0, int(list.size()) - 1)]];
-    const std::string now = e ? std::string(e->info->id) + (e->thumb ? "+" : e->thumb_failed ? "!" : "-") + (a_.asks.empty() ? "" : "?") : "";
+    const SDL_JoystickID id = e && a_.asks.empty() ? a_.helper_pad() : 0;
+    const Helper help = id ? helper_for(*e->info, a_.controls, SDL_GetGamepadFromID(id), a_.back_key) : Helper{};
+    const std::string now = e ? help.key() + e->info->id + (e->thumb ? "+" : e->thumb_failed ? "!" : "-") + (a_.asks.empty() ? "" : "?") + e->error : "";
     if (now != shown_) { shown_ = now; a_.second_dirty = true; }
     if (!a_.second_dirty) return;
     a_.draw_second([&] {
         auto& g = *a_.g;
         const float s = a_.s;
         if (!e) { g.text("Beep & Watch", (a_.w - g.text_width("Beep & Watch", 40 * s, Weight::SemiBold)) / 2, a_.h / 2 - 20 * s, 40 * s, theme.ink, Weight::SemiBold); return; }
-        const float foot = 104 * s;
+        const float least = helper_text(a_.second.dpi);
+        const bool slim = id && e->error.empty(); // the name and the year on one line
+        const float foot = slim ? 68 * s : 104 * s;
+        SDL_FRect room{20 * s, 16 * s, a_.w - 40 * s, a_.h - foot - (slim ? 26 : 30) * s};
+        float tw = e->info->layout == gw::Layout::Vertical ? 1.f : 1.6f, th = 1; // about, until the picture is there
+        const SDL_FRect part = id ? e->unit : SDL_FRect{0, 0, 1, 1}; // next to the helper there is no room for its margins
+        SDL_FRect src{};
         if (e->thumb) {
-            float tw = 0, th = 0;
             SDL_GetTextureSize(e->thumb.get(), &tw, &th);
-            const float k = std::min((a_.w - 40 * s) / tw, (a_.h - foot - 30 * s) / th);
-            const SDL_FRect dst{(a_.w - tw * k) / 2, 16 * s + (a_.h - foot - 30 * s - th * k) / 2, tw * k, th * k};
-            e->halo.draw(a_.r, dst, theme.edge);
-            SDL_RenderTexture(a_.r, e->thumb.get(), nullptr, &dst);
+            src = {part.x * tw, part.y * th, tw = part.w * tw, th = part.h * th};
+        }
+        if (id) { // the picture stays the larger of the two
+            SDL_FRect at = room;
+            if (tw < th * 1.3f) { // beside a tall one
+                const float w = std::min(room.w * .55f, room.h * tw / th);
+                at = {room.x + w + 18 * s, room.y, room.w - w - 18 * s, room.h};
+                room.w = w;
+            } else {
+                room.h = std::round(room.h * .5f);
+                at = {room.x, room.y + room.h + 12 * s, room.w, at.h - room.h - 12 * s};
+            }
+            draw_helper(g, help, at, least, {}, check_);
+            if (check_) check_->picture = {room.x + (room.w - tw * std::min(room.w / tw, room.h / th)) / 2, room.y + (room.h - th * std::min(room.w / tw, room.h / th)) / 2, tw * std::min(room.w / tw, room.h / th), th * std::min(room.w / tw, room.h / th)};
+        }
+        if (e->thumb) {
+            const float k = std::min(room.w / tw, room.h / th);
+            const SDL_FRect dst{room.x + (room.w - tw * k) / 2, room.y + (room.h - th * k) / 2, tw * k, th * k};
+            const SDL_FRect whole{dst.x - src.x * k, dst.y - src.y * k, dst.w / part.w, dst.h / part.h};
+            e->halo.draw(a_.r, whole, theme.edge);
+            SDL_RenderTexture(a_.r, e->thumb.get(), nullptr, &whole);
         }
         const float bw = 120 * s, left = 24 * s, y = a_.h - foot;
+        if (slim) {
+            const float free = a_.w - bw - 3 * left, mid = y + 34 * s;
+            const std::string year = std::to_string(e->info->year), name = e->info->title;
+            float size = std::max(26 * s, least);
+            const auto wide = [&](const std::string& t) { return g.text_width(t, size, Weight::SemiBold); };
+            // On two lines where it is too long: the second begins where both are about equally long, or with the year
+            std::string one = name, two;
+            if (wide(name + "  " + year) > free) {
+                size = std::max(24 * s, least);
+                if (wide(name) > free) for (size_t i = name.find(' '); i != std::string::npos; i = name.find(' ', i + 1))
+                    if (wide(name.substr(0, i)) <= free && (two.empty() || i <= name.find('(') - 1)) one = name.substr(0, i), two = name.substr(i + 1);
+                while (std::max(wide(one), wide(two + "  " + year)) > free) size *= .97f;
+                const float gap = size * .95f, x = left + g.text(one, left, mid - gap / 2 - size * .54f, size, theme.ink, Weight::SemiBold) * 0;
+                const float w = two.empty() ? 0 : g.text(two, x, mid + gap / 2 - size * .54f, size, theme.ink, Weight::SemiBold) + size * .4f;
+                g.text(year, x + w, mid + gap / 2 - size * .54f, size, theme.soft);
+            } else {
+                const float w = g.text(one, left, mid - size * .54f, size, theme.ink, Weight::SemiBold) + size * .4f;
+                g.text(year, left + w, mid - size * .54f, size, theme.soft);
+            }
+            if (check_) check_->smallest = std::min(check_->smallest, size);
+            if (a_.button({a_.w - left - bw, y + 10 * s, bw, 48 * s}, a_.asks.empty() ? "Play" : "Use", true, std::max(15 * s, least) / s) && !settings_open()) opened = e->info->id;
+            return;
+        }
         g.text(g.fit(e->info->title, 26 * s, a_.w - bw - 3 * left, Weight::SemiBold), left, y + 14 * s, 26 * s, theme.ink, Weight::SemiBold);
         g.text(e->error.empty() ? std::to_string(e->info->year) : g.fit(e->error, 16 * s, a_.w - bw - 3 * left), left, y + 48 * s, 16 * s, e->error.empty() ? theme.soft : theme.alert);
         if (a_.button({a_.w - left - bw, y + 18 * s, bw, 48 * s}, a_.asks.empty() ? "Play" : "Use", true) && !settings_open()) opened = e->info->id;
     });
+}
+
+std::string LibraryScreen::helper_test(const std::string& folder) {
+    std::string out;
+    const Controls keep = a_.controls;
+    const auto list = visible();
+    const int was = sel_;
+    const SDL_JoystickID id = a_.helper_pad();
+    if (!id) return "no controller";
+    int shapes = 0;
+    for (int i = 0; i < int(list.size()); i++) for (int round = 0; round < 4; round++) {
+        sel_ = i;
+        const Entry& e = a_.games[list[size_t(i)]];
+        shapes += round == 0 && e.thumb;
+        a_.controls = keep;
+        if (round) mix_controls(a_.controls, *e.info, round);
+        HelperCheck c;
+        check_ = &c;
+        a_.second_dirty = true;
+        second_frame();
+        if (!folder.empty() && !round) second_fake_save(folder + "/" + e.info->id + ".png");
+        const std::string bad = helper_problems(helper_for(*e.info, a_.controls, SDL_GetGamepadFromID(id), a_.back_key), a_.controls, *e.info, c, {0, 0, float(a_.second.w), float(a_.second.h)}, helper_text(a_.second.dpi));
+        if (!bad.empty()) out += "\n  " + std::string(e.info->id) + (round ? " changed " + std::to_string(round) : "") + bad;
+    }
+    a_.controls = keep;
+    check_ = nullptr;
+    sel_ = was;
+    a_.second_dirty = true;
+    return std::to_string(list.size()) + " games, " + std::to_string(shapes) + " with pictures" + (out.empty() ? ", helper ok" : out);
 }
 
 } // namespace ui
