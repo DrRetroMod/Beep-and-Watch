@@ -1,17 +1,17 @@
 # Starting games from front ends (plan for 0.0.5)
 
-Goal: a front end starts one game and Crystal32 opens straight in it, with the user's artwork, layout and saves. Leaving the game returns to the front end. Nothing here is built yet.
+Goal: a front end starts one game and Beep & Watch opens straight in it, with the user's artwork, layout and saves. Leaving the game returns to the front end. Nothing here is built yet.
 
-**Principle (the user's decision):** Crystal32 has one standard way to be started, and front ends adapt to it. The app has no code, files or settings for a particular front end, and we do not keep up with their changes. The standard follows what front ends already send to other emulators, so they need only their normal entry for an emulator.
+**Principle (the user's decision):** Beep & Watch has one standard way to be started, and front ends adapt to it. The app has no code, files or settings for a particular front end, and we do not keep up with their changes. The standard follows what front ends already send to other emulators, so they need only their normal entry for an emulator.
 
 ## The standard, version 1
 
 | Platform | Start a game |
 |---|---|
-| Android | `am start -n app.crystal32/.GwActivity -a android.intent.action.VIEW -d <address of the game file>` |
+| Android | `am start -n app.beepwatch/.GwActivity -a android.intent.action.VIEW -d <address of the game file>` |
 | Android, for those that can only send a path | the same component with `-e rom <path>` |
-| Mac, Windows, Linux | `Crystal32 <game file>` |
-| All, without a file | the link `crystal32://play/gnw_dkong` |
+| Mac, Windows, Linux | `BeepWatch <game file>` |
+| All, without a file | the link `beepwatch://play/gnw_dkong` |
 
 Promise: once released, these keep working in every later version. New things may be added, nothing is renamed or removed. That includes the package name, the activity name, the file names `gnw_*.zip` and the exit codes. A test in CI holds the desktop part to it.
 
@@ -27,8 +27,8 @@ Artwork comes from the folders the user chose in the app; for a file outside the
 
 ## Android
 
-- Component `app.crystal32/.GwActivity`, exported already.
-- Accept, in this order: `android.intent.action.VIEW` with a `content://` or `file://` address; the link `crystal32://play/ID`; the text extra `rom` (also written `ROM`) with a path or address.
+- Component `app.beepwatch/.GwActivity`, exported already.
+- Accept, in this order: `android.intent.action.VIEW` with a `content://` or `file://` address; the link `beepwatch://play/ID`; the text extra `rom` (also written `ROM`) with a path or address.
 - Add an intent filter for VIEW with zip files. Check that it does not make the app a nuisance in the "Open with" list; if it does, leave it out, since front ends name the component.
 - `onNewIntent`: with a game running, save it and switch. The same game again: just carry on.
 - The activity is `singleInstance`, and many front ends send `--activity-clear-task --activity-clear-top`. That can destroy and recreate it within one process: SDL, the runner thread, the second display and the save must survive this. Test it first, it is the largest risk.
@@ -37,8 +37,8 @@ Artwork comes from the folders the user chose in the app; for a file outside the
 
 ## Mac, Windows, Linux
 
-- A plain file as the argument starts that game: `Crystal32 "/path/gnw_dkong.zip"`. `--game` takes both ids. Options for front ends: `--fullscreen`, `--artwork FOLDER`.
-- Mac: also files opened with the app (`open -a Crystal32 file.zip`).
+- A plain file as the argument starts that game: `BeepWatch "/path/gnw_dkong.zip"`. `--game` takes both ids. Options for front ends: `--fullscreen`, `--artwork FOLDER`.
+- Mac: also files opened with the app (`open -a BeepWatch file.zip`).
 - The link: registered by the Mac and iOS apps themselves. Windows and Linux have no installer, so there it works as an argument only.
 - Closing the game ends the program with exit code 0, and with another code if the game could not be started.
 - Escape opens the menu as before; "Close game" is there.

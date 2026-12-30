@@ -21,46 +21,48 @@ void set_window_icon([[maybe_unused]] SDL_Window* w) {
 #endif
 }
 
-Splash::Splash(SDL_Renderer* r) {
+Logo::Logo(SDL_Renderer* r) {
     const auto load = [&](const unsigned char* png, size_t size) {
         SDL_Surface* s = decode(png, size);
         Texture t(s ? SDL_CreateTextureFromSurface(r, s) : nullptr);
         SDL_DestroySurface(s);
         return t;
     };
-    on_ = load(kSplashOn, sizeof kSplashOn);
-    off_ = load(kSplashOff, sizeof kSplashOff);
+    arcs_[0] = load(kArc1, sizeof kArc1);
+    arcs_[1] = load(kArc2, sizeof kArc2);
+    arcs_[2] = load(kArc3, sizeof kArc3);
+    small_ = load(kArcsSmall, sizeof kArcsSmall);
+}
+
+void Logo::draw(Gfx& g, SDL_FRect box, Color ink, Color ghost, const bool* lit) {
+    if (!ok()) return;
+    const auto arcs = [&](const Texture& t, Color c) {
+        SDL_SetTextureColorMod(t.get(), c.r, c.g, c.b);
+        SDL_SetTextureAlphaMod(t.get(), c.a);
+        SDL_RenderTexture(g.sdl(), t.get(), nullptr, &box);
+    };
+    const bool small = box.w <= 100 && !lit; // there the faint arc would only blur
+    const float k = small ? box.w / 661 : box.w / 1024, x = box.x + (small ? (300 - 462 + 330.5f) * k : 300 * k), y = box.y + (small ? (724 - 562 + 330.5f) * k : 724 * k);
+    if (small) arcs(small_, ink);
+    else for (int i = 0; i < 3; i++) arcs(arcs_[i], (lit ? lit[i] : i < 2) ? ink : ghost);
+    const auto disc = [&](float dx, float dy, float r, Color c) { c.a = ink.a; g.round({x + (dx - r) * k, y + (dy - r) * k, 2 * r * k, 2 * r * k}, r * k, c); };
+    disc(0, 0, 168, ink);
+    disc(0, 0, 128, {190, 36, 48});
+    disc(-34, -38, 38, {222, 92, 98});
 }
 
 bool Splash::frame(App& a, float dt) {
     t_ += std::min(dt, .05f); // a slow first frame does not eat it up
-    if (t_ >= kEnd || !on_ || !off_) return false;
-    const float show = std::min(1.f, (kEnd - t_) / kFade);
+    if (t_ >= kEnd || !a.logo || !a.logo->ok()) return false;
+    const float show = std::min(1.f, (kEnd - t_) / kFade), s = a.s;
     const auto fade = [&](Color c) { c.a = uint8_t(c.a * show); return c; };
     auto& g = *a.g;
     g.fill({0, 0, a.w, a.h}, fade(theme.back));
-    // The mark of tools/make_logo.py, on its field of 108 x 108
-    const float s = a.s, size = std::min({260 * s, a.w * .7f, a.h * .5f}), k = size / 96;
-    const float ox = a.w / 2 - 54 * k, oy = a.h / 2 - 54 * k - 34 * s - 4 * k;
-    const Color red{168, 35, 43}, ink{32, 35, 28}, glass{201, 206, 192}, ghost{185, 191, 173};
-    const auto round = [&](float x0, float y0, float x1, float y1, float r, Color c) { g.round({ox + x0 * k, oy + y0 * k, (x1 - x0) * k, (y1 - y0) * k}, r * k, fade(c)); };
-    round(6, 10, 102, 106, 21, red);
-    round(18, 25, 90, 73, 7, ink);
-    round(22, 29, 86, 69, 3.5f, glass);
-    for (float x : {29.f, 79.f}) { round(x - 6.2f, 78.8f, x + 6.2f, 91.2f, 6.2f, ink); round(x - 4.9f, 80.1f, x + 4.9f, 89.9f, 4.9f, glass); }
-    const float h = 31, u = h / 300; // units per pixel of the pictures, which have an edge of 4 pixels
-    float tw = 0, th = 0;
-    SDL_GetTextureSize(on_.get(), &tw, &th);
-    const SDL_FRect at{ox + (54 - tw * u / 2) * k, oy + (49 - h / 2 - 4 * u) * k, tw * u * k, th * u * k};
-    const auto segments = [&](const Texture& t, Color c) {
-        SDL_SetTextureColorMod(t.get(), c.r, c.g, c.b);
-        SDL_SetTextureAlphaMod(t.get(), uint8_t(255 * show));
-        SDL_RenderTexture(a.r, t.get(), nullptr, &at);
-    };
-    segments(on_, t_ < .3f ? ghost : ink);
-    segments(off_, t_ < .3f || t_ > 1.f ? ghost : ink);
-    const float ts = 44 * s;
-    g.text("Crystal32", (a.w - g.text_width("Crystal32", ts, Weight::SemiBold)) / 2, oy + 106 * k + 22 * s, ts, fade(theme.ink), Weight::SemiBold);
+    const float size = std::min({280 * s, a.w * .7f, a.h * .5f}), ts = 44 * s;
+    const bool lit[] = {t_ > .25f, t_ > .45f, t_ > .65f && t_ < 1.1f};
+    const auto mix = [](uint8_t a, uint8_t b) { return uint8_t(a + (b - a) * .12f); };
+    a.logo->draw(g, {a.w / 2 - size * 500 / 1024, a.h / 2 - 34 * s - size * 530 / 1024, size, size}, fade(theme.ink), fade({mix(theme.back.r, theme.ink.r), mix(theme.back.g, theme.ink.g), mix(theme.back.b, theme.ink.b)}), lit);
+    g.text("Beep & Watch", (a.w - g.text_width("Beep & Watch", ts, Weight::SemiBold)) / 2, a.h / 2 - 34 * s + size * .5f + 18 * s, ts, fade(theme.ink), Weight::SemiBold);
     return true;
 }
 

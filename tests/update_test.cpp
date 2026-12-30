@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
         && sum("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" && sum(std::string(1000000, 'a')) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "SHA-256");
     // only https, only from this project's releases
     expect(!allowed("http://api.github.com/") && !allowed("file:///etc/passwd") && !allowed("http://127.0.0.1.example.com/") && allowed(source().api), "only https");
-    expect(source().api == "https://api.github.com/repos/DrRetroMod/Crystal32/releases?per_page=30" && source().pages == "https://github.com/DrRetroMod/Crystal32/releases/", "the right project");
+    expect(source().api == "https://api.github.com/repos/DrRetroMod/Beep-and-Watch/releases?per_page=30" && source().pages == "https://github.com/DrRetroMod/Beep-and-Watch/releases/", "the right project");
 
     Release r;
     std::string error;
@@ -47,7 +47,9 @@ int main(int argc, char** argv) {
         const std::string e = download(r, file, nullptr);
         expect(found && !e.empty() && !std::filesystem::exists(file), std::string(n) + ": refused and deleted: " + e);
     }
-    expect(ask("moved") == Answer::Newer && download(r, file, nullptr).empty(), "moved: followed");
+    for (const char* n : {"moved", "moved301", "moved307"}) { expect(ask(n) == Answer::Newer && download(r, file, nullptr).empty(), std::string(n) + ": followed"); std::filesystem::remove(file); }
+    // An app that still knows the project by its old name: it hears of the new version, and is sent to its page instead of installing it
+    for (const char* n : {"renamed301", "renamed307"}) expect(ask(n) == Answer::Newer && r.tag == "v0.0.3" && r.apk.empty() && !r.page.empty(), std::string(n) + ": page only");
     std::filesystem::remove(file);
     ask("newer");
     int calls = 0;
@@ -56,7 +58,7 @@ int main(int argc, char** argv) {
     std::ifstream f(argv[3]);
     const std::string log((std::istreambuf_iterator<char>(f)), {});
     size_t agents = 0, asked = 0;
-    for (size_t p = 0; (p = log.find("User-Agent: Crystal32\n", p)) != std::string::npos; p++) agents++;
+    for (size_t p = 0; (p = log.find("User-Agent: BeepWatch\n", p)) != std::string::npos; p++) agents++;
     for (size_t p = 0; p < log.size(); p = log.find('\n', p) + 1) { asked += log[p] == '/'; if (log.find('\n', p) == std::string::npos) break; }
     expect(agents > 10 && agents == asked && log.find("Cookie") == std::string::npos, "a plain User-Agent every time, no cookies");
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);

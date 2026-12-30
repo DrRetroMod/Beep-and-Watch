@@ -1,6 +1,7 @@
 #include "splash.h"
 #include "app.h"
 #include "clock.h"
+#include "launch.h"
 #include "platform_android.h"
 #include "platform_ios.h"
 #include "../third_party/stb_image_write.h"
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <random>
 
 using namespace ui;
@@ -349,6 +351,26 @@ int artwork(App& a, const std::vector<std::string>& paths, const std::string& ga
     return bad ? 1 : code;
 }
 
+const char* const kUsage =
+    "BeepWatch [options] [game file]\n"
+    "  Starts the game in that file. It can also be a link, beepwatch://play/gnw_dkong\n"
+    "\n"
+    "  --fullscreen         fill the display\n"
+    "  --artwork FOLDER     also look there for artwork, for this run\n"
+    "  --game NAME          a game of the library, such as gnw_dkong or dkong\n"
+    "  --folder FOLDER      add a folder with games to the library\n"
+    "  --data FOLDER        keep settings and saved games there\n"
+    "  --theme light|dark|system\n"
+    "  --version, --help\n"
+    "  --                   what follows is a file, even if it starts with a dash\n"
+    "\n"
+    "Exit codes: 0 closed as usual, 1 the display or sound could not be opened,\n"
+    "2 an option is wrong, 3 the game could not be started. See docs/LAUNCHING.md\n"
+    "\n"
+    "For tests: --snap FILE --after S --size WxH --scale N --second WxH@N --key S:NAME --touch --back-key --splash --time H:M:S\n"
+    "  --check FOLDER [NAME...] --check-idle --render NAME --script FILE --seconds S --view NAME --wav FILE --back RRGGBB\n"
+    "  --import PATH --import-as NAME --undo-artwork NAME --views --timing --stall MS --tap FILE\n";
+
 int main(int argc, char** argv) {
     App a;
     std::string snap, start, check_dir, pref, render_id, script, view, wav;
@@ -361,9 +383,13 @@ int main(int argc, char** argv) {
     int ww = 1180, wh = 800;
     float ui_scale = 0;
     std::vector<std::pair<float, std::string>> typed; // --key SECONDS:NAME, click@X,Y, move@X,Y, tap@X,Y, tap2@X,Y, pad@BUTTON or drop@PATH, for tests
+    std::string art_folder, wrong;
+    std::vector<std::string> plain; // no option: the game file, or games for --check
+    bool fullscreen = false;
     for (int i = 1; i < argc; i++) {
         const std::string o = argv[i];
-        const auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
+        const auto next = [&] { if (i + 1 < argc) return std::string(argv[++i]); wrong = o + " needs a value"; return std::string(); };
+        if (o == "--") { while (++i < argc) plain.push_back(argv[i]); break; }
         if (o == "--folder") extra.push_back(next());
         else if (o == "--game") start = next();
         else if (o == "--data") pref = next();
@@ -378,6 +404,7 @@ int main(int argc, char** argv) {
         else if (o == "--timing") a.timing = true;
         else if (o == "--theme") { const auto v = next(); a.mode_fixed = true; a.mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System; }
         else if (o == "--stall") a.stall = std::atoi(next().c_str());
+        else if (o == "--time") { int h = 0, m = 0, s = 0; std::sscanf(next().c_str(), "%d:%d:%d", &h, &m, &s); a.test_time = h * 3600 + m * 60 + s; }
         else if (o == "--tap") a.tap = std::fopen(next().c_str(), "wb");
         else if (o == "--import") imports.push_back(next());
         else if (o == "--import-as") import_as = next();
@@ -392,24 +419,37 @@ int main(int argc, char** argv) {
         else if (o == "--back") a.back = Uint32(std::strtoul(next().c_str(), nullptr, 16));
         else if (o == "--view") view = next();
         else if (o == "--wav") wav = next();
-        else if (o.rfind("gnw_", 0) == 0) only.push_back(o);
+        else if (o == "--fullscreen") fullscreen = true;
+        else if (o == "--artwork") art_folder = next();
+        else if (o == "--help" || o == "-h") { launch::print(stdout, kUsage); return launch::kDone; }
+        else if (o == "--version") { launch::print(stdout, std::string("Beep & Watch ") + kVersion + "\n"); return launch::kDone; }
+        else if (o.rfind("-psn_", 0) == 0) {} // from the Finder of older Macs
+        else if (o.size() > 1 && o[0] == '-') wrong = "unknown option " + o;
+        else plain.push_back(o);
     }
+    if (!check_dir.empty()) only.swap(plain);
+    if (plain.size() > 1 || (!plain.empty() && !start.empty())) wrong = "only one game can be started at a time";
+    if (!wrong.empty()) { launch::print(stderr, "BeepWatch: " + wrong + "\n\n" + kUsage); return launch::kUsage; }
+    if (!plain.empty()) start = plain[0].empty() ? " " : plain[0]; // an empty name is a mistake of the front end, not a wish for the library
+    if (!start.empty()) launch::request(start);
 #ifndef __ANDROID__ // there the display may be known already, with its own size
     if (const auto two = second_info(); two.w > 0) second_sizes({ww, wh, 0, 0, ui_scale > 0 ? ui_scale : 1}, {two.w, two.h, 0, 0, two.scale}, "AYN Thor"); // simulated: the real sizes of a Thor if the resolutions are its own
 #endif
     const bool art_job = !imports.empty() || !undo.empty() || all_views;
+    a.in_test = !snap.empty();
+    if (a.test_time >= 0) Runner::shift = a.test_time - Runner::local_time() % 86400;
     const bool hidden = art_job || !snap.empty() || !check_dir.empty() || !render_id.empty();
     if (hidden) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"), SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"); // fingers are handled as fingers
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2"); // a stray swipe does not leave the game
-    SDL_SetAppMetadata("Crystal32", kVersion, "app.crystal32");
+    SDL_SetAppMetadata("Beep & Watch", kVersion, "app.beepwatch");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) { std::fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     if (SDL_Rect room; !hidden && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &room)) { // small screens: leave space for the title bar and frame
         ww = std::min(ww, std::max(480, room.w - 24));
         wh = std::min(wh, std::max(420, room.h - 48));
     }
-    if (!SDL_CreateWindowAndRenderer("Crystal32", ww, wh, kWindowFlags, &a.window, &a.r)) {
+    if (!SDL_CreateWindowAndRenderer("Beep & Watch", ww, wh, kWindowFlags | (fullscreen && !hidden ? SDL_WINDOW_FULLSCREEN : SDL_WindowFlags(0)), &a.window, &a.r)) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
@@ -417,10 +457,14 @@ int main(int argc, char** argv) {
     SDL_SetWindowMinimumSize(a.window, 480, 420);
     SDL_SetRenderVSync(a.r, 1);
     a.g = std::make_unique<Gfx>(a.r);
+    a.logo = std::make_shared<Logo>(a.r);
     if (pref.empty()) {
-        char* p = SDL_GetPrefPath(nullptr, "Crystal32");
+        char* p = SDL_GetPrefPath(nullptr, "BeepWatch");
         a.pref = p ? p : "./";
         SDL_free(p);
+#ifndef GW_MOBILE
+        if (!hidden && !adopt_old_data(a.pref)) a.say("Your settings and saves of Crystal32, the old name of this app, could not be copied.");
+#endif
     } else a.pref = pref + "/";
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::u8path(a.pref + "thumbs"), ec);
@@ -434,10 +478,11 @@ int main(int argc, char** argv) {
 #ifdef GW_IOS
     ios_start(a);
 #endif
-    a.worker = std::make_unique<Worker>(false);
+    a.worker = std::make_unique<Worker>(false, SDL_GetSystemRAM() >= 3000 && SDL_GetNumLogicalCPUCores() >= 4 ? 2 : 1);
     a.loader = std::make_unique<Worker>(true);
     a.importer = std::make_unique<Worker>(false);
     a.load_packs();
+    if (!art_folder.empty()) for (auto& [id, z] : App::scan({art_folder})) if (!z.second.empty()) a.extra_art[id] = z.second;
     int iw = 0, ih = 0;
     SDL_GetRenderOutputSize(a.r, &iw, &ih);
     a.w = float(iw); a.h = float(ih);
@@ -456,15 +501,19 @@ int main(int argc, char** argv) {
         LibraryScreen lib(a);
         if (!hidden) a.updates_start();
         std::unique_ptr<PlayScreen> play;
-        lib.opened = start;
         a.mark("ready to draw");
         std::vector<SDL_Gamepad*> pads;
         int stick[2] = {};
 #ifndef GW_MOBILE
         SDL_StartTextInput(a.window);
 #endif
+        bool finding = false;  // a file from outside is being looked at
+        bool used = false;     // something was opened already, so the app is more than the player of one game
+        float left_at = -9;    // Android: when the app went back to the one that had started the game
+        float t = 0;
+        int asked = 0;         // counts what came in, as a later one replaces an earlier one
         if (!show_splash) show_splash = start.empty() && !hidden;
-        auto splash = show_splash ? std::make_unique<Splash>(a.r) : nullptr;
+        auto splash = show_splash ? std::make_unique<Splash>() : nullptr;
         uint64_t last = SDL_GetTicksNS();
         const uint64_t begun = last;
         // SDL tells only watchers about going to and coming from the background; these events are never in the queue.
@@ -496,6 +545,74 @@ int main(int argc, char** argv) {
         SDL_Joystick* vpad = nullptr;
         std::vector<std::string> drops; // several files dropped together arrive one by one
         SDL_Rect room{0, 0, iw, ih}; // the part of the window that is free of rounded corners and the camera
+        const auto open = [&](const Entry& g) {
+            a.notice.clear();
+            if (play && play->is(g.info) && !play->broken()) return; // asked for again: just carry on
+            play.reset();      // saves it
+            used = true;
+            a.last_game = g.info->id;
+            a.worker->hold(true); // library pictures can wait
+            play = std::make_unique<PlayScreen>(a, g);
+            SDL_SetWindowTitle(a.window, g.info->title);
+            a.second_dirty = true;
+            a.redraw();
+#ifdef __ANDROID__
+            SDL_StopTextInput(a.window);
+#endif
+        };
+        const auto close = [&] { play.reset(); a.handed = false; a.worker->hold(false); a.save_settings(); a.second_dirty = true; a.redraw(); };
+        // A game from outside: first by its name in the library, which needs no access to the file, then by what is in the file.
+        const auto begin = [&](const std::string& what) {
+            splash.reset();
+            a.panel.reset();
+            a.message.clear();
+            left_at = -9;
+#if defined(__ANDROID__)
+            a.handed = true;
+#elif !defined(GW_IOS) // which has no way to close an app
+            a.handed = a.handed || (!used && t < 3);
+#endif
+            const auto w = launch::parse(what);
+            const auto* info = launch::game_named(w.name);
+            const int mine = ++asked;
+            finding = false;
+            code = 0;
+            if (const auto* g = info ? a.entry(info->id) : nullptr) { open(*g); return; }
+            finding = true;
+            a.loader->post([&, w, info, mine] {
+                const auto* g = launch::identify(w.path, info);
+                const auto* named = info;
+#ifdef __ANDROID__ // some addresses hold a number instead of the name
+                if (!g && !info && w.path.rfind("content://", 0) == 0) named = launch::game_named(launch::parse("/" + android_name(w.path)).name);
+#endif
+                const std::string art = g ? launch::art_beside(w.path, g->id) : "";
+                a.finish([&, w, g, named, art, mine] {
+                    if (mine != asked) return;
+                    finding = false;
+                    a.redraw();
+                    if (const auto* own = g ? a.entry(g->id) : named ? a.entry(named->id) : nullptr) { open(*own); return; }
+                    if (g) { Entry e; e.info = g; e.rom = w.path; e.art = a.art_for(g->id, art); open(e); return; }
+                    if (play || a.handed) close();
+                    code = launch::kNoGame;
+                    App::Panel p;
+                    p.title = "This game could not be started";
+                    if (named) p.lines = {std::string(named->title) + " is not in your library, and " + (w.path.empty() ? "a link cannot bring the file." : w.shown + " could not be read as this game."),
+                        "Choose the folder with your games once, then start it again."};
+                    else p.lines = {w.shown.empty() || w.shown == " " ? "No game was named." : w.shown + " is not a game that Beep & Watch knows, or it could not be read.",
+                        "Game files have names like gnw_ball.zip. If yours is one, choose the folder it is in once, then start it again."};
+                    p.choices = {{"Choose folder", [&a] { open_folder_dialog(a); }}, {"Close", [] {}}};
+                    a.open_panel(std::move(p));
+                });
+            }, true);
+        };
+        // A file or link opened with the app. Artwork is imported as if dropped on the window.
+        const auto opened_with = [&](const std::string& what) {
+            const auto w = launch::parse(what);
+            std::error_code e;
+            const bool folder = std::filesystem::is_directory(std::filesystem::u8path(w.path), e);
+            const auto zip = folder || !launch::may_open(w.path) ? std::nullopt : gw::Zip::open(w.path);
+            if (folder || (zip && !gw::layout_name(*zip).empty())) drops.push_back(w.path); else launch::request(what);
+        };
         auto handle = [&](SDL_Event e) {
 #ifdef GW_IOS
             switch (e.type) { // positions within that part
@@ -519,6 +636,9 @@ int main(int argc, char** argv) {
             case SDL_EVENT_JOYSTICK_ADDED: map_unknown(e.jdevice.which); return;
             case SDL_EVENT_GAMEPAD_ADDED: if (!SDL_GetGamepadFromID(e.gdevice.which)) if (auto* pad = SDL_OpenGamepad(e.gdevice.which)) {
                 pads.push_back(pad);
+#ifdef __ANDROID__
+                map_triggers(pad);
+#endif
 #ifndef GW_IOS // it may report one that nobody holds: wait until it is used
                 if (!App::real_pad(e.gdevice.which)) return;
                 a.last_pad = e.gdevice.which;
@@ -548,21 +668,26 @@ int main(int argc, char** argv) {
                 if (!a.panel_event(b)) lib.event(b);
                 return;
             }
-            case SDL_EVENT_DROP_FILE: if (e.drop.data) drops.push_back(e.drop.data); return;
+            case SDL_EVENT_DROP_FILE: if (e.drop.data) { if (e.drop.windowID) drops.push_back(e.drop.data); else opened_with(e.drop.data); } return;
             case SDL_EVENT_WINDOW_MINIMIZED: case SDL_EVENT_WINDOW_OCCLUDED: visible = false; break;
             case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_EXPOSED: visible = true; break;
             case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: {
                 const float k = SDL_GetWindowPixelDensity(a.window);
                 a.mx = (e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.x : e.button.x) * k;
                 a.my = (e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.y : e.button.y) * k;
-                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) a.clicked = a.pressed = true;
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) { a.clicked = a.pressed = true; a.press_begins(); }
                 break;
             }
-            case SDL_EVENT_MOUSE_BUTTON_UP: a.pressed = false; break;
+            case SDL_EVENT_MOUSE_BUTTON_UP: {
+                const float k = SDL_GetWindowPixelDensity(a.window);
+                a.mx = e.button.x * k; a.my = e.button.y * k;
+                if (e.button.button == SDL_BUTTON_LEFT) { a.pressed = false; a.press_ends(); }
+                break;
+            }
             case SDL_EVENT_FINGER_DOWN: if (a.last_pad && !App::real_pad(a.last_pad)) a.last_pad = 0; a.touch(0, e.tfinger.x * a.w, e.tfinger.y * a.h); break;
             case SDL_EVENT_FINGER_MOTION: a.touch(1, e.tfinger.x * a.w, e.tfinger.y * a.h); break;
             case SDL_EVENT_FINGER_UP: a.touch(2, e.tfinger.x * a.w, e.tfinger.y * a.h); lifted = true; break;
-            case SDL_EVENT_FINGER_CANCELED: a.pressed = false; lifted = true; break;
+            case SDL_EVENT_FINGER_CANCELED: a.pressed = false; a.outside_[0] = 0; lifted = true; break;
             case SDL_EVENT_KEY_DOWN:
                 if (!play && !a.panel && !a.asks.empty() && e.key.scancode == SDL_SCANCODE_AC_BACK) { a.answer(""); return; }
                 if (!play && !a.panel && a.asks.empty() && !lib.settings_open() && e.key.scancode == SDL_SCANCODE_AC_BACK) { SDL_MinimizeWindow(a.window); return; }
@@ -582,8 +707,13 @@ int main(int argc, char** argv) {
             // Nothing new in the last round: wait for something to happen. A game is looked at often, so that its LCD never lags.
             if (idle && !hidden && SDL_WaitEventTimeout(&e, play ? 8 : 33)) handle(e);
             while (run && SDL_PollEvent(&e)) handle(e);
+            if (!run) break; // on Android there is nothing left to draw on
+            if (a.dismissed && a.dismissed == a.modal.id) { if (a.panel) a.leave_panel(); else if (play) play->leave(); else lib.leave(); }
+            a.dismissed = 0;
+            if (!a.panel && !(play ? play->in_menu() : lib.settings_open())) a.modal.id = 0;
             if (!drops.empty()) { a.dropped(drops); drops.clear(); }
-            const float t = (SDL_GetTicksNS() - begun) / 1e9f;
+            t = (SDL_GetTicksNS() - begun) / 1e9f;
+            if (std::string what; launch::take(what)) begin(what);
             a.started = t > 2; // controllers found at the start are nothing new
             for (auto& [when, what] : typed) {
                 if (when < 0 || t < when) continue;
@@ -617,7 +747,25 @@ int main(int argc, char** argv) {
                     when = -1;
                     continue;
                 }
+                if (name == "spots") { std::printf("SPOTS %s:%s\n", start.c_str(), play ? play->spots().c_str() : ""); std::fflush(stdout); when = -1; continue; }
                 if (name == "sizes") { std::printf("%s: %s\n", start.c_str(), play ? play->sizes().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
+                if (name == "heldtest") { std::printf("%s: %s\n", start.c_str(), play ? play->held_test().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
+                if (name == "where") { std::printf("%s%s\n", (play ? play->where() : lib.where()).c_str(), a.panel ? (" panel:" + a.panel->title).c_str() : ""); std::fflush(stdout); when = -1; continue; }
+                if (name == "menutest") { std::printf("%s: %s\n", start.empty() ? "library" : start.c_str(), (play ? play->menu_test() : lib.menu_test()).c_str()); std::fflush(stdout); when = -1; continue; }
+                if (std::sscanf(name.c_str(), "drag@%f,%f", &cx, &cy) == 2) { // drag@X,Y>X,Y: press at the first, let go at the second
+                    float ex = cx, ey = cy;
+                    if (const auto at = name.find('>'); at != std::string::npos) std::sscanf(name.c_str() + at, ">%f,%f", &ex, &ey);
+                    k.type = SDL_EVENT_MOUSE_BUTTON_DOWN; k.button.button = SDL_BUTTON_LEFT; k.button.down = true; k.button.x = cx; k.button.y = cy;
+                    handle(k);
+                    k.type = SDL_EVENT_MOUSE_MOTION; k.motion.x = ex; k.motion.y = ey;
+                    handle(k);
+                    k = {}; k.type = SDL_EVENT_MOUSE_BUTTON_DOWN; k.button.button = SDL_BUTTON_LEFT; k.button.x = ex; k.button.y = ey;
+                    held.push_back({t + down, k});
+                    when = -1;
+                    continue;
+                }
+                if (int h = 0, m = 0, s = 0; std::sscanf(name.c_str(), "time@%d:%d:%d", &h, &m, &s) == 3) { Runner::shift = Runner::shift + h * 3600 + m * 60 + s - Runner::local_time() % 86400; when = -1; continue; } // as in another time zone
+                if (name == "inputtest") { std::printf("%s: %s\n", start.c_str(), play ? play->input_test().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "touchtest") { std::printf("%s: %s\n", start.c_str(), play ? play->touch_test().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name.rfind("drop@", 0) == 0) {
                     drops.push_back(name.substr(5));
@@ -695,11 +843,12 @@ int main(int argc, char** argv) {
             a.w = float(room.w); a.h = float(room.h);
             a.s = scale;
             a.poll_second();
-            if (!play && !splash) a.updates_tick();
+            if (!play && !splash && !finding) a.updates_tick();
             const bool news = play ? play->tick(dt) : lib.tick(dt), last_picture = !snap.empty() && t > after;
             idle = !news && !splash && !last_picture && !a.stall && a.redraws <= 0;
             if (a.redraws > 0) a.redraws--;
             if (a.timing && t >= counted + 10) { SDL_Log("drew %d pictures in %.0f s", drawn - shown, t - counted); shown = drawn; counted = t; }
+            if (finding || t < left_at + 1.5f) { SDL_Delay(8); continue; } // leave the last picture, rather than show the library for a moment
             if (idle && !check_idle) { if (hidden) SDL_Delay(16); continue; }
             drawn += !idle;
             const Color around = play ? play->surround() : theme.back;
@@ -707,19 +856,24 @@ int main(int argc, char** argv) {
             SDL_RenderClear(a.r);
             if (play) play->frame(); else { a.with_panel([&] { lib.frame(dt); }); lib.second_frame(); } // already loads pictures behind the start screen
             if (splash && !splash->frame(a, dt)) splash.reset();
-            if (play && play->closed) { play.reset(); a.worker->hold(false); a.save_settings(); a.second_dirty = true; a.redraw(); }
-            if (!lib.opened.empty() && !a.asks.empty() && !play) { a.answer(lib.opened); lib.opened.clear(); }
-            if (!lib.opened.empty()) {
-                a.notice.clear();
-                if (auto* g = a.entry(lib.opened)) { a.last_game = lib.opened; a.worker->hold(true); /* library pictures can wait */ play = std::make_unique<PlayScreen>(a, *g); SDL_SetWindowTitle(a.window, g->info->title); }
-                lib.opened.clear();
-                a.second_dirty = true;
-                a.redraw();
+            if (play && play->closed) {
+                const bool back = play->left && a.handed;
+                if (play->broken()) code = launch::kNoGame;
+                close();
 #ifdef __ANDROID__
-                SDL_StopTextInput(a.window);
+                if (back) { left_at = t; android_leave(); continue; }
+#else
+                if (back) { run = false; continue; }
 #endif
             }
-            if (!play) SDL_SetWindowTitle(a.window, "Crystal32");
+            if (!lib.opened.empty() && !a.asks.empty() && !play) { a.answer(lib.opened); lib.opened.clear(); }
+            if (!lib.opened.empty()) {
+                a.handed = false;
+                code = 0;
+                if (const auto* g = a.entry(lib.opened)) open(*g);
+                lib.opened.clear();
+            }
+            if (!play) SDL_SetWindowTitle(a.window, "Beep & Watch");
             if (!snap.empty() && t > after) { if (!save_png(a.r, snap)) code = 1; if (a.dual() && !second_fake_save(snap + ".second.png")) code = 1; run = false; }
             if (check_idle) { // draw although nothing is new, and compare
                 SDL_Surface* px = SDL_RenderReadPixels(a.r, nullptr);
@@ -741,6 +895,7 @@ int main(int argc, char** argv) {
         SDL_DestroySurface(before);
         if (check_idle) { std::printf("%d pictures drawn, %d left out, %d changes missed\n", drawn, skipped, missed); if (missed) code = 1; }
         SDL_RemoveEventWatch(Watch::saved, &play);
+        if (play && play->broken()) code = launch::kNoGame;
         play.reset();
         if (!hidden) a.save_settings();
         for (auto* p : pads) SDL_CloseGamepad(p);
@@ -756,6 +911,7 @@ int main(int argc, char** argv) {
 #endif
     a.done.clear();
     a.games.clear();
+    a.logo.reset();
     a.g.reset();
     SDL_DestroyRenderer(a.r);
     SDL_DestroyWindow(a.window);

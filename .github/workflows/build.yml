@@ -31,9 +31,20 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build/linux -G Ninja
-          cmake --build build/linux --target crystal32 gw-controls-test gw-update-test
+          cmake --build build/linux --target beepwatch gw-controls-test gw-launch-test gw-update-test
       - name: Controls test
         run: build/linux/gw-controls-test
+      - name: Starting games from other apps (docs/LAUNCHING.md)
+        run: |
+          build/linux/gw-launch-test
+          expect() { local want=$1 got=0; shift; build/linux/BeepWatch --data out/start "$@" || got=$?; [ $got = $want ] || { echo "exit code $got, not $want: $*"; exit 1; }; }
+          expect 0 --version
+          expect 2 --no-such-option
+          expect 2 --game
+          expect 2 one.zip two.zip
+          expect 3 --after 3 --snap out/missing.png "no such folder/gnw_ball.zip"
+          expect 3 --after 3 --snap out/link.png beepwatch://play/gnw_dkong
+          expect 3 --after 3 --snap out/dash.png -- --help
       - name: Updater test
         run: |
           mkdir up && python3 tests/update_server.py up/log > up/port &
@@ -42,30 +53,30 @@ jobs:
       - name: Start without a window
         run: |
           mkdir -p out
-          build/linux/Crystal32 --data "out/dätä 1" --size 1180x800 --after 5 --snap out/welcome.png
-          build/linux/Crystal32 --data "out/dätä 1" --size 1180x800 --theme dark --after 5 --snap out/dark.png
+          build/linux/BeepWatch --data "out/dätä 1" --size 1180x800 --after 5 --snap out/welcome.png
+          build/linux/BeepWatch --data "out/dätä 1" --size 1180x800 --theme dark --after 5 --snap out/dark.png
           test -s out/welcome.png && test -s out/dark.png && test -d "out/dätä 1/states"
       - name: Start in a real window
         run: |
           cat > out/window.sh <<'S'
-          build/linux/Crystal32 --data out/window & app=$!
+          build/linux/BeepWatch --data out/window & app=$!
           sleep 8
           import -window root out/window.png
           kill -0 $app && kill $app
           S
           xvfb-run -a -s "-screen 0 1366x768x24" bash -e out/window.sh
       - name: Libraries it needs
-        run: ldd build/linux/Crystal32
+        run: ldd build/linux/BeepWatch
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: linux-pictures, path: out/*.png, retention-days: 7 }
       - name: Pack
         run: |
-          mkdir Crystal32 && cp build/linux/Crystal32 README.md LICENSE assets/icon.png Crystal32/
-          cp third_party/LICENSES.md Crystal32/LICENSES.md && strip Crystal32/Crystal32
-          tar czf Crystal32-linux-x64.tar.gz Crystal32
+          mkdir BeepWatch && cp build/linux/BeepWatch README.md LICENSE assets/icon.png BeepWatch/
+          cp third_party/LICENSES.md BeepWatch/LICENSES.md && strip BeepWatch/BeepWatch
+          tar czf BeepWatch-linux-x64.tar.gz BeepWatch
       - uses: actions/upload-artifact@v7
-        with: { name: Crystal32-linux-x64, path: Crystal32-linux-x64.tar.gz, retention-days: 14 }
+        with: { name: BeepWatch-linux-x64, path: BeepWatch-linux-x64.tar.gz, retention-days: 14 }
 
   windows:
     runs-on: windows-2022
@@ -75,21 +86,37 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build/windows -A x64
-          cmake --build build/windows --config Release --target crystal32 gw-controls-test gw-update-test --parallel
+          cmake --build build/windows --config Release --target beepwatch gw-controls-test gw-launch-test gw-update-test --parallel
       - name: Controls test
         run: build/windows/Release/gw-controls-test.exe
+      - name: Starting games from other apps (docs/LAUNCHING.md)
+        run: |
+          build/windows/Release/gw-launch-test.exe
+          if ($LASTEXITCODE -ne 0) { throw "launch test" }
+          function expect($want, $list) {
+            $p = Start-Process build/windows/Release/BeepWatch.exe -PassThru -Wait -ArgumentList (@('--data', 'out/start') + $list)
+            if ($p.ExitCode -ne $want) { throw "exit code $($p.ExitCode), not ${want}: $list" }
+          }
+          mkdir out -Force | Out-Null
+          expect 0 @('--version')
+          expect 2 @('--no-such-option')
+          expect 2 @('--game')
+          expect 2 @('one.zip', 'two.zip')
+          expect 3 @('--after', '3', '--snap', 'out/missing.png', '"no such folder/gnw_ball.zip"')
+          expect 3 @('--after', '3', '--snap', 'out/link.png', 'beepwatch://play/gnw_dkong')
+          expect 3 @('--after', '3', '--snap', 'out/dash.png', '--', '--help')
       - name: Start without a window
         run: |
-          mkdir out | Out-Null
+          mkdir out -Force | Out-Null
           foreach ($t in 'light', 'dark') {
-            $p = Start-Process build/windows/Release/Crystal32.exe -PassThru -Wait -ArgumentList '--data', "`"out/d$([char]0xe4)ta 1`"", '--theme', $t, '--size', '1180x800', '--after', '5', '--snap', "out/$t.png"
+            $p = Start-Process build/windows/Release/BeepWatch.exe -PassThru -Wait -ArgumentList '--data', "`"out/d$([char]0xe4)ta 1`"", '--theme', $t, '--size', '1180x800', '--after', '5', '--snap', "out/$t.png"
             if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
             if (!(Test-Path "out/$t.png")) { throw "no picture" }
           }
           if (!(Test-Path "out/d$([char]0xe4)ta 1/states")) { throw "data folder has the wrong name" }
       - name: Start in a real window
         run: |
-          $p = Start-Process build/windows/Release/Crystal32.exe -PassThru -ArgumentList '--data', 'out/window'
+          $p = Start-Process build/windows/Release/BeepWatch.exe -PassThru -ArgumentList '--data', 'out/window'
           Start-Sleep 8
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -103,7 +130,7 @@ jobs:
         with: { name: windows-pictures, path: out/*.png, retention-days: 7 }
       - name: Pack
         run: |
-          mkdir Crystal32 | Out-Null
-          Copy-Item build/windows/Release/Crystal32.exe, README.md, LICENSE, third_party/LICENSES.md Crystal32
+          mkdir BeepWatch | Out-Null
+          Copy-Item build/windows/Release/BeepWatch.exe, README.md, LICENSE, third_party/LICENSES.md BeepWatch
       - uses: actions/upload-artifact@v7
-        with: { name: Crystal32-windows-x64, path: Crystal32, retention-days: 14 }
+        with: { name: BeepWatch-windows-x64, path: BeepWatch, retention-days: 14 }

@@ -47,5 +47,7 @@ std::string source_name(Device d, int source, SDL_Gamepad* pad = nullptr);
 
 // Controllers SDL has no layout for get a usual one, so they work at once.
 void map_unknown(SDL_JoystickID id);
+// Android: some handhelds report L2 and R2 as keys alone, which SDL leaves out of its layout (its joystick buttons 15 and 16).
+void map_triggers(SDL_Gamepad* pad);
 
 } // namespace ui

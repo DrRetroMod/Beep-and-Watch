@@ -95,9 +95,9 @@ static const Hotspot kHotspots[] = {
     SPOT("gnw_smb", "Unit.png", A::Acl, .110f, .213f, .024f, .055f), SPOT("gnw_smb", "Unit.png", A::Alarm, .167f, .213f, .024f, .055f),
     SPOT("gnw_climber", "Unit.png", A::Acl, .110f, .213f, .024f, .055f), SPOT("gnw_climber", "Unit.png", A::Alarm, .167f, .213f, .024f, .055f),
     SPOT("gnw_bfight", "Unit.png", A::Acl, .110f, .213f, .024f, .055f), SPOT("gnw_bfight", "Unit.png", A::Alarm, .167f, .213f, .024f, .055f),
-    SPOT("gnw_boxing", "Unit.png", A::Alarm, .887f, .564f, .02f, .03f), SPOT("gnw_boxing", "Unit.png", A::Acl, .887f, .652f, .02f, .03f),
-    SPOT("gnw_dkong3", "Unit.png", A::Alarm, .887f, .564f, .02f, .03f), SPOT("gnw_dkong3", "Unit.png", A::Acl, .887f, .652f, .02f, .03f),
-    SPOT("gnw_dkhockey", "Unit.png", A::Alarm, .887f, .564f, .02f, .03f), SPOT("gnw_dkhockey", "Unit.png", A::Acl, .887f, .652f, .02f, .03f),
+    SPOT("gnw_boxing", "Unit.png", A::Alarm, .887f, .564f, .0128f, .0234f), SPOT("gnw_boxing", "Unit.png", A::Acl, .887f, .652f, .0128f, .0234f),
+    SPOT("gnw_dkong3", "Unit.png", A::Alarm, .887f, .564f, .0128f, .0234f), SPOT("gnw_dkong3", "Unit.png", A::Acl, .887f, .652f, .0128f, .0234f),
+    SPOT("gnw_dkhockey", "Unit.png", A::Alarm, .887f, .564f, .0128f, .0234f), SPOT("gnw_dkhockey", "Unit.png", A::Acl, .887f, .652f, .0128f, .0234f),
 #undef SPOT
 #undef TINY
 #undef CROSS
@@ -108,7 +108,7 @@ static const Hotspot kHotspots[] = {
 
 // What changes its shade while one of these buttons is held, where that is not the area to touch: one arm of a cross or half of a rocker.
 // light: the button is black, so it gets lighter instead of darker.
-struct PressedSpot { const char* games; gw::Action act; float x0, y0, x1, y1; bool light = false; };
+struct PressedSpot { const char* games; gw::Action act; float x0, y0, x1, y1; bool light = false, line = false, round = false; }; // line: an arrow drawn in lines, which lights up; round: exactly this box, with round ends
 static const PressedSpot kPressed[] = {
 #define ARMS(games, l, t, r, b, l2, t2, r2, b2, light) /* the whole cross, and the square in its middle */ \
     {games, A::Up, l2, t, r2, t2, light}, {games, A::Down, l2, b2, r2, b, light}, {games, A::Left, l, t2, l2, b2, light}, {games, A::Right, r2, t2, r, b2, light}
@@ -122,10 +122,11 @@ static const PressedSpot kPressed[] = {
     UPRIGHT("mario", A::LUp, A::LDown, .1045f, .702f, .142f, .858f), UPRIGHT("mario", A::RUp, A::RDown, .806f, .702f, .843f, .858f),
     LYING("popeyep snoopyp mbaway", .167f, .696f, .336f, .734f, false),
     LYING("cgrab", .129f, .789f, .363f, .831f, false), UPRIGHT("cgrab", A::Up, A::Down, .753f, .759f, .846f, .868f), LYING("ssparky", .129f, .789f, .360f, .831f, true),
-    {"mariocmt", A::Left, .110f, .797f, .177f, .821f, true}, {"mariocmt", A::Right, .334f, .797f, .402f, .821f, true},
+    {"mariocmt", A::Left, .110f, .797f, .177f, .821f, true, true}, {"mariocmt", A::Right, .334f, .797f, .402f, .821f, true, true},
     {"ssparky", A::Button1, .722f, .776f, .865f, .846f, true}, {"zelda", A::Button1, .828f, .816f, .908f, .878f, true},
-    {"pinball", A::Left, .088f, .81f, .176f, .881f, true}, {"pinball", A::Right, .825f, .81f, .913f, .881f, true},
+    {"pinball", A::Left, .088f, .81f, .176f, .881f, true, false, true}, {"pinball", A::Right, .825f, .81f, .913f, .881f, true, false, true},
     {"zelda", A::GameA, .83f, .562f, .888f, .592f, true}, {"zelda", A::GameB, .83f, .614f, .888f, .645f, true}, {"zelda", A::Time, .83f, .667f, .888f, .698f, true},
+    {"cgrab ssparky", A::GameA, .4177f, .9255f, .4933f, .9475f, false, false, true}, {"cgrab ssparky", A::GameB, .550f, .9255f, .626f, .9475f, false, false, true}, {"cgrab ssparky", A::Time, .682f, .9255f, .759f, .9475f, false, false, true},
     {"mario rshower lboat", A::GameA, .594f, .672f, .618f, .734f, true}, {"mario rshower lboat", A::GameB, .643f, .672f, .667f, .734f, true}, {"mario rshower lboat", A::Time, .690f, .672f, .714f, .734f, true},
 #undef ARMS
 #undef UPRIGHT

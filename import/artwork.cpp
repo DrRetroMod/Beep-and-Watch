@@ -196,30 +196,42 @@ bool decode_image(const Bytes& file, Image& out, int max_dim) {
     int step = 1;
     while (std::max(w, h) / (step + 1) >= max_dim) step++;
     const int fw = w / step, fh = h / step;
-    Bytes small(size_t(fw) * fh * 4);
-    for (int y = 0; y < fh; y++)
-        for (int x = 0; x < fw; x++) {
-            uint32_t c[3] = {}, a = 0;
-            for (int j = 0; j < step; j++)
-                for (int i = 0; i < step; i++) {
-                    const uint8_t* s = px + (size_t(y * step + j) * w + x * step + i) * 4;
-                    a += s[3];
-                    for (int k = 0; k < 3; k++) c[k] += s[k] * s[3];
-                }
-            uint8_t* d = &small[(size_t(y) * fw + x) * 4];
-            for (int k = 0; k < 3; k++) d[k] = a ? uint8_t(c[k] / a) : 0;
-            d[3] = uint8_t(a / (step * step));
-        }
-    stbi_image_free(px);
+    Bytes shrunk;
+    uint8_t* small = px;
+    if (step == 1) {
+        for (uint8_t *p = px, *end = px + size_t(w) * h * 4; p < end; p += 4) if (!p[3]) p[0] = p[1] = p[2] = 0;
+    } else {
+        shrunk.resize(size_t(fw) * fh * 4);
+        small = shrunk.data();
+        for (int y = 0; y < fh; y++)
+            for (int x = 0; x < fw; x++) {
+                uint32_t c[3] = {}, a = 0;
+                for (int j = 0; j < step; j++)
+                    for (int i = 0; i < step; i++) {
+                        const uint8_t* s = px + (size_t(y * step + j) * w + x * step + i) * 4;
+                        a += s[3];
+                        for (int k = 0; k < 3; k++) c[k] += s[k] * s[3];
+                    }
+                uint8_t* d = &small[(size_t(y) * fw + x) * 4];
+                for (int k = 0; k < 3; k++) d[k] = a ? uint8_t(c[k] / a) : 0;
+                d[3] = uint8_t(a / (step * step));
+            }
+    }
     int x0 = fw, y0 = fh, x1 = 0, y1 = 0;
-    for (int y = 0; y < fh; y++)
-        for (int x = 0; x < fw; x++)
-            if (small[(size_t(y) * fw + x) * 4 + 3] > 2) { x0 = std::min(x0, x); x1 = std::max(x1, x + 1); y0 = std::min(y0, y); y1 = std::max(y1, y + 1); }
+    for (int y = 0; y < fh; y++) {
+        const uint8_t* line = small + size_t(y) * fw * 4 + 3;
+        int l = 0, r = fw;
+        while (l < fw && line[l * 4] <= 2) l++;
+        if (l == fw) continue;
+        while (line[(r - 1) * 4] <= 2) r--;
+        x0 = std::min(x0, l); x1 = std::max(x1, r); y0 = std::min(y0, y); y1 = y + 1;
+    }
     if (x1 <= x0) { x0 = y0 = 0; x1 = y1 = 1; }
     out.full_w = fw; out.full_h = fh;
     out.x = x0; out.y = y0; out.w = x1 - x0; out.h = y1 - y0;
     out.rgba.resize(size_t(out.w) * out.h * 4);
     for (int y = 0; y < out.h; y++) std::memcpy(&out.rgba[size_t(y) * out.w * 4], &small[(size_t(y + y0) * fw + x0) * 4], size_t(out.w) * 4);
+    stbi_image_free(px);
     return true;
 }
 

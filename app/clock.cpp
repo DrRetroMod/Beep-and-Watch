@@ -1,5 +1,6 @@
 #include "clock.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <vector>
 
@@ -30,21 +31,15 @@ void write(uint8_t* ram, const Clock& c, int m1, int t) {
     ram[m1 + c.dir * c.hour] = uint8_t(hex(c.hours[t / 60 * 2 + 1]));
     ram[m1 + c.dir * (c.hour + 1)] = uint8_t(hex(c.hours[t / 60 * 2]));
 }
-} // namespace
+// The hours of the tables start at two o'clock
+constexpr int kAhead = 120, kSecond = gw::Machine::kTickRate, kStep = kSecond / 8;
+bool marks_pm(const Clock& c) { return std::strncmp(c.hours, c.hours + 24, 24) != 0; }
 
-int clock_minutes(gw::Machine& m) {
-    const Clock* c = find(m);
-    return c ? read(m.cpu().state().ram, *c, c->m1) : -1;
-}
-
-int advance_clock(gw::Machine& m, long long seconds) {
-    const Clock* c = find(m);
-    if (!c || seconds < 0) return -1;
-    constexpr int kSecond = gw::Machine::kTickRate, kStep = kSecond / 8;
+struct Look { bool runs = false, shows = false; int steps = 0; }; // steps: until the minute ends
+Look look_at(gw::Machine& m, const Clock& c) { // leaves the machine as it was
     uint8_t* ram = m.cpu().state().ram;
     const auto saved = m.save();
-    const int now = read(ram, *c, c->m1);
-    if (now < 0) return -1;
+    const int now = read(ram, c, c.m1);
 
     // Find the next minute. A clock that does not get there is not running.
     int steps = 0;
@@ -52,16 +47,16 @@ int advance_clock(gw::Machine& m, long long seconds) {
     for (; steps <= 61 * 8; steps++) {
         before = m.save();
         m.run(kStep);
-        if (read(ram, *c, c->m1) != now) break;
+        if (read(ram, c, c.m1) != now) break;
     }
-    const int next = read(ram, *c, c->m1);
-    if (next < 0 || (next - now + 1440) % 720 != 1) { m.restore(saved); return -1; } // 720: some units have no PM mark
+    const int next = read(ram, c, c.m1);
+    if (next < 0 || (next - now + 1440) % 720 != 1) { m.restore(saved); return {}; } // 720: some units have no PM mark
 
     // Is the time on the display? Change the hour just before the minute ends and see if the picture follows.
     std::vector<uint64_t> seen;
     for (int hours = 0; hours < 4; hours++) {
         m.restore(before);
-        write(ram, *c, c->m1, (now + hours * 60) % 1440);
+        write(ram, c, c.m1, (now + hours * 60) % 1440);
         m.run(kSecond * 3 / 2);
         uint64_t h = 1469598103934665603ull;
         for (int g = 0; g < gw::Machine::kMaxRows; g++)
@@ -69,12 +64,116 @@ int advance_clock(gw::Machine& m, long long seconds) {
                 for (int k = 0; k < 4; k++) h = (h ^ uint64_t(m.segment_on(g, b, k))) * 1099511628211ull;
         if (std::find(seen.begin(), seen.end(), h) == seen.end()) seen.push_back(h);
     }
-    const bool showing = seen.size() == 4;
     m.restore(saved);
+    return {true, seen.size() == 4, steps};
+}
+} // namespace
 
-    const int run = steps + 1 + 8; // Boxing and others take up to a second to carry the hour and redraw
+int clock_minutes(gw::Machine& m) {
+    const Clock* c = find(m);
+    return c ? read(m.cpu().state().ram, *c, c->m1) : -1;
+}
+
+void put_clock(gw::Machine& m, int minute) {
+    if (const Clock* c = find(m)) write(m.cpu().state().ram, *c, c->m1, minute);
+}
+
+bool lay_clock(gw::Machine& m, int minute_of_day) {
+    if (clock_minutes(m) < 0) return false;
+    put_clock(m, (minute_of_day + 1440 - kAhead) % 1440);
+    return true;
+}
+
+static int seconds_into(int steps) { return std::clamp(59 - (steps + 4) / 8, 0, 59); } // the minute, from what is left of it
+
+// `want`: seconds, counted as the unit does
+static ClockFix move_clock(gw::Machine& m, const Clock* c, int want) {
+    uint8_t* ram = m.cpu().state().ram;
+    const int from = read(ram, *c, c->m1);
+    if (from < 0) return {};
+    const auto look = look_at(m, *c);
+    if (!look.runs) return {ClockFix::Stands};
+    const int day = marks_pm(*c) ? 86400 : 43200; // without a PM mark there are only twelve hours
+    const int into = seconds_into(look.steps), is = from * 60 + into;
+    const int behind = ((want - is) % day + day) % day;
+    if (behind <= 2 || behind >= day - 2) return {ClockFix::Right};
+    if (!look.shows) { // the nearest minute, as its seconds cannot be changed
+        const int minute = int(((want - into + 30 + 86400) / 60) % 1440);
+        if ((minute - from) % (day / 60) == 0) return {ClockFix::Right};
+        put_clock(m, minute);
+        return {ClockFix::Hidden, minute};
+    }
+    if (behind > 120) { // let the chip end the minute before, then go on
+        const int minute = want / 60;
+        write(ram, *c, c->m1, (minute + 1439) % 1440);
+        const int run = look.steps + 9 + std::max(0, want % 60 - 1) * 8;
+        m.run(run * kStep);
+    } else m.run(behind * kSecond);
+    return {ClockFix::Shown};
+}
+
+ClockFix set_clock(gw::Machine& m, int second) {
+    const Clock* c = find(m);
+    return c ? move_clock(m, c, (second + 86400 - kAhead * 60) % 86400) : ClockFix{};
+}
+
+bool show_time(gw::Machine& m, const std::function<bool()>& stop) {
+    const Clock* c = find(m);
+    const auto& g = m.info();
+    int time = -1;
+    for (int i = 0; i < g.input_count; i++) {
+        if (g.inputs[i].action == gw::Action::Time) time = i;
+        m.set_input(i, false);
+    }
+    if (!c || time < 0) return false;
+    const auto saved = m.save();
+    uint8_t* ram = m.cpu().state().ram;
+    const int was = read(ram, *c, c->m1);
+    const auto press = [&] { m.set_input(time, true); m.run(kSecond * 3 / 10); m.set_input(time, false); m.run(kSecond * 7 / 10); };
+    const auto first = look_at(m, *c);
+    if (first.shows) return true;
+    const int into = first.runs ? seconds_into(first.steps) : 0;
+    // Some units take Time in the middle of a round, which then does not count, or for a moment after a miss. Only when it has worked
+    // for a minute and a half without a break is the round really over.
+    constexpr int kEvery = 5, kSteady = 90;
+    int steady = 0;
+    for (int s = 0; s < 1800 && !(stop && stop()); s += kEvery) {
+        const auto now = m.save();
+        press();
+        std::array<uint8_t, 128> with;
+        std::copy(ram, ram + 128, with.begin());
+        m.restore(now);
+        m.run(kSecond);
+        const bool taken = !std::equal(with.begin(), with.end(), ram) || (steady && look_at(m, *c).shows);
+        steady = taken ? steady + kEvery : 0;
+        if (steady >= kSteady) {
+            const auto before = m.save();
+            press();
+            if (look_at(m, *c).shows) {
+                if (was >= 0) move_clock(m, c, was * 60 + into); // shown as it was
+                return true;
+            }
+            m.restore(before);
+        }
+        m.run((kEvery - 1) * kSecond);
+        if (was >= 0 && read(ram, *c, c->m1) >= 0) write(ram, *c, c->m1, was);
+    }
+    m.restore(saved);
+    return false;
+}
+
+int advance_clock(gw::Machine& m, long long seconds) {
+    const Clock* c = find(m);
+    if (!c || seconds < 0) return -1;
+    uint8_t* ram = m.cpu().state().ram;
+    const int now = read(ram, *c, c->m1);
+    if (now < 0) return -1;
+    const auto look = look_at(m, *c);
+    if (!look.runs) return -1;
+
+    const int run = look.steps + 1 + 8; // Boxing and others take up to a second to carry the hour and redraw
     const int wait = (run + 7) / 8;
-    if (showing && seconds >= wait) {
+    if (look.shows && seconds >= wait) {
         // Units redraw the digits only when a minute ends, so let the chip do that itself.
         write(ram, *c, c->m1, int((now + (seconds - wait) / 60) % 1440));
         m.run(run * kStep);

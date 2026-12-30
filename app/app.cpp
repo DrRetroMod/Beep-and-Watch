@@ -1,4 +1,5 @@
 #include "app.h"
+#include "splash.h"
 #include "platform_android.h"
 #include "platform_ios.h"
 #include "../third_party/stb_image.h"
@@ -12,6 +13,10 @@
 #ifdef __APPLE__
 #include <pthread.h>
 #endif
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -19,11 +24,11 @@ namespace ui {
 
 // --- worker ------------------------------------------------------------------
 
-Worker::Worker(bool foreground) : foreground_(foreground), t_([this] { loop(); }) {}
+Worker::Worker(bool foreground, int threads) : foreground_(foreground) { while (threads-- > 0) t_.emplace_back([this] { loop(); }); }
 Worker::~Worker() {
     { std::lock_guard<std::mutex> l(m_); quit_ = true; jobs_.clear(); }
     cv_.notify_all();
-    t_.join();
+    for (auto& t : t_) t.join();
 }
 void Worker::post(std::function<void()> job, bool urgent) {
     { std::lock_guard<std::mutex> l(m_); if (urgent) jobs_.push_front(std::move(job)); else jobs_.push_back(std::move(job)); }
@@ -80,8 +85,10 @@ void App::load_settings() {
         else if (k == "guide") { int one = guide[0], two = guide[1]; std::sscanf(v.c_str(), "%d %d", &one, &two); guide[0] = one != 0; guide[1] = two != 0; }
         else if (k == "updates") { long long last = 0; int on = 1; std::sscanf(v.c_str(), "%d %lld", &on, &last); update_auto = on != 0; update_last = last; }
         else if (k == "skipupdate") update_skip = v;
+        else if (k == "setclocks") set_clocks = v == "1";
         else if (k == "noted") noted.insert(v);
         else if (k == "black") black = v == "1";
+        else if (k == "device_around") device_around = v == "1";
         else if (k == "match") match = std::clamp(float(std::atof(v.c_str())), .7f, 1.4f);
         else if (k == "layouts") layouts_since = std::atoi(v.c_str());
         else if (k == "layout") {
@@ -94,6 +101,7 @@ void App::load_settings() {
             if (std::string(id) == "*") usual[kind] = l; else layouts[id + ("/" + std::to_string(kind))] = l;
             layouts_known = true;
         }
+        else if (k == "players") { char id[64]; int n = 0; if (std::sscanf(v.c_str(), "%63s %d", id, &n) == 2 && (n == 1 || n == 2)) players[id] = n; }
         else if (k == "last") last_game = v;
         else if (k == "view") { const auto p = v.find(' '); if (p != std::string::npos) views[v.substr(0, p)] = v.substr(p + 1); }
     }
@@ -111,15 +119,17 @@ void App::save_settings() {
     for (auto& d : folders) f << "folder " << d << "\n";
     f << "volume " << volume << "\nghost " << ghost << "\nkeys " << (show_keys ? 1 : 0) << "\nswap " << int(swap[0]) << ' ' << int(swap[1]) << "\nonescreen " << (one_screen ? 1 : 0) << "\nstarts " << starts << "\nlast " << last_game << "\n";
     if (!mode_fixed) f << "theme " << (mode == Mode::Light ? "light" : mode == Mode::Dark ? "dark" : "system") << "\n";
-    f << "guide " << int(guide[0]) << ' ' << int(guide[1]) << "\nblack " << int(black) << "\nmatch " << match << "\n";
+    f << "guide " << int(guide[0]) << ' ' << int(guide[1]) << "\nblack " << int(black) << "\ndevice_around " << int(device_around) << "\nmatch " << match << "\n";
     f << "touch " << (touch_look == TouchLook::Panels ? "panels" : touch_look == TouchLook::Plain ? "plain" : "controller") << "\n";
     f << "updates " << int(update_auto) << ' ' << update_last << "\n";
     if (!update_skip.empty()) f << "skipupdate " << update_skip << "\n";
+    f << "setclocks " << int(set_clocks) << "\n";
     for (auto& n : noted) f << "noted " << n << "\n";
     const auto put = [&](const std::string& who, const Layout& l) { f << "layout " << who << ' ' << int(l.device) << ' ' << int(l.fill) << ' ' << int(l.beside) << ' ' << int(l.place) << "\n"; };
     f << "layouts 4\n";
     for (int i = 0; i < 4; i++) put("*/" + std::to_string(i), usual[i]);
     for (auto& [who, l] : layouts) put(who, l);
+    for (auto& [g, n] : players) f << "players " << g << ' ' << n << "\n";
     for (auto& [g, v] : views) f << "view " << g << ' ' << v << "\n";
 }
 
@@ -156,6 +166,7 @@ void App::rescan_later(size_t before, bool announce) {
             scanning = false;
             if (found.empty() && !announce && !games.empty()) return; // storage not ready or unplugged: keep what is known
             set_games(found);
+            for (auto& e : games) e.thumb_checked = false; // the same files may hold something else
             if (!announce) return;
             size_t art = 0;
             for (auto& e : games) art += !e.art.empty();
@@ -226,8 +237,11 @@ void App::set_games(const Found& found, bool force) {
         Entry e;
         e.info = g; e.rom = f->second.first; e.art = art_for(g->id, f->second.second);
         if (auto* old = entry(g->id)) {
-            if (old->rom == e.rom && old->art == e.art) { e.thumb = std::move(old->thumb); e.halo = std::move(old->halo); }
-            else fs::remove(fs::u8path(thumb_path(*g)), ec); // new files, new picture
+            if (old->rom == e.rom && old->art == e.art) {
+                e.thumb = std::move(old->thumb); e.halo = std::move(old->halo);
+                e.thumb_wanted = old->thumb_wanted; e.thumb_read = old->thumb_read; e.thumb_known = old->thumb_known;
+                e.thumb_stale = old->thumb_stale; // not thumb_failed: it may work now, nor thumb_checked
+            } else { fs::remove(fs::u8path(thumb_path(*g)), ec); fs::remove(fs::u8path(thumb_note(*g)), ec); } // new files, new picture
         }
         next.push_back(std::move(e));
     }
@@ -236,7 +250,9 @@ void App::set_games(const Found& found, bool force) {
 
 // --- imported artwork --------------------------------------------------------
 
-std::string App::art_for(const std::string& id, const std::string& scanned) const {
+std::string App::art_for(const std::string& id, const std::string& in_folders) const {
+    const auto extra = extra_art.find(id);
+    const std::string& scanned = extra == extra_art.end() ? in_folders : extra->second;
     const auto it = packs.find(id);
     if (it == packs.end()) return scanned;
     for (auto p = it->second.rbegin(); p != it->second.rend(); ++p) {
@@ -427,6 +443,7 @@ void App::with_panel(const std::function<void()>& draw) {
     draw();
     clicked = c; pressed = p; mx = x; my = y;
     if (!panel) return;
+    if (presses <= panel->after) clicked = false; // the press that opened it is no answer
     g->fill({0, 0, w, h}, {theme.back.r, theme.back.g, theme.back.b, 170});
     const float bw = std::min(460 * s, w - 32 * s), inner = bw - 48 * s, size = 16 * s, row = std::min(46 * s, (h - 100 * s) / panel->choices.size()); // a small window: closer together
     std::vector<std::string> lines;
@@ -443,9 +460,12 @@ void App::with_panel(const std::function<void()>& draw) {
     if (lines.size() > room) lines.resize(room);
     const float bh = 76 * s + lines.size() * 22 * s + row * panel->choices.size();
     const SDL_FRect b{(w - bw) / 2, (h - bh) / 2, bw, bh};
+    covers(panel->id, b);
     g->outline(b, 12 * s, std::max(1.f, 1.5f * s), theme.ink, theme.raised);
     float ty = b.y + 22 * s;
-    g->text(g->fit(panel->title, 22 * s, inner, Weight::SemiBold), b.x + 24 * s, ty, 22 * s, theme.ink, Weight::SemiBold);
+    const float mark = panel->logo && logo ? 38 * s : 0;
+    if (mark > 0) logo->draw(*g, {b.x + 24 * s, ty - 8 * s, mark, mark}, theme.ink, theme.soft);
+    g->text(g->fit(panel->title, 22 * s, inner - mark * 1.2f, Weight::SemiBold), b.x + 24 * s + mark * 1.2f, ty, 22 * s, theme.ink, Weight::SemiBold);
     ty += 34 * s;
     for (auto& l : lines) { g->text(l, b.x + 24 * s, ty, size, theme.ink); ty += 22 * s; }
     ty += 8 * s;
@@ -468,12 +488,90 @@ Entry* App::entry(const std::string& id) {
     return nullptr;
 }
 
-bool App::make_thumb(GameData&& d, const std::string& file) {
+namespace {
+// Name, size and time of a file, or of what is in a folder: enough to notice another one in its place. "?": cannot be told.
+std::string file_stamp(const std::string& path) {
+    if (path.empty()) return "-";
+    const auto cut = path.find_last_of("/\\");
+    const std::string name = path.substr(cut == std::string::npos ? 0 : cut + 1);
+    std::string size = "?", time = "?";
+#ifndef _WIN32
+    if (path.find("content://") != std::string::npos) {
+        struct stat st;
+        const int fd = path.rfind("content://", 0) == 0 && gw::Zip::open_uri ? gw::Zip::open_uri(path) : -1;
+        if (fd >= 0) {
+            if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) { size = std::to_string((long long)st.st_size); if (st.st_mtime > 0) time = std::to_string((long long)st.st_mtime); }
+            close(fd);
+        }
+        return name + "|" + size + "|" + time;
+    }
+#endif
+    std::error_code ec;
+    const fs::path p = fs::u8path(path);
+    uint64_t bytes = 0;
+    fs::file_time_type newest{};
+    int n = 0;
+    const auto add = [&](const fs::path& f) {
+        std::error_code e1, e2;
+        const auto b = fs::file_size(f, e1);
+        const auto t = fs::last_write_time(f, e2);
+        if (e1 || e2) return;
+        if (!n++ || t > newest) newest = t;
+        bytes += b;
+    };
+    if (fs::is_directory(p, ec)) { for (fs::directory_iterator it(p, ec), end; !ec && it != end && n < 2000; it.increment(ec)) add(it->path()); }
+    else add(p);
+    if (n) { size = std::to_string(bytes); time = std::to_string((long long)newest.time_since_epoch().count()); }
+    return name + "|" + size + "|" + time;
+}
+
+constexpr const char* kThumbs = "1"; // another number: all are made again
+
+std::string thumb_stamp(const std::string& rom, const std::string& art) { return std::string(kThumbs) + "|" + file_stamp(rom) + "|" + file_stamp(art); }
+
+bool same_stamp(const std::string& a, const std::string& b) {
+    std::istringstream x(a), y(b);
+    std::string s, t;
+    for (;;) {
+        const bool more = bool(std::getline(x, s, '|')), too = bool(std::getline(y, t, '|'));
+        if (more != too) return false;
+        if (!more) return true;
+        if (s != t && s != "?" && t != "?") return false;
+    }
+}
+
+App::Pixels read_thumb(const std::string& file) {
+    std::ifstream f(fs::u8path(file), std::ios::binary);
+    const gw::Bytes b((std::istreambuf_iterator<char>(f)), {});
+    App::Pixels out;
+    int n;
+    unsigned char* px = b.empty() ? nullptr : stbi_load_from_memory(b.data(), int(b.size()), &out.w, &out.h, &n, 4);
+    if (!px) return {};
+    out.rgba.assign(px, px + size_t(out.w) * out.h * 4);
+    stbi_image_free(px);
+    return out;
+}
+
+void write_thumb(const App::Pixels& px, const std::string& file, const std::string& note, const std::string& stamp) {
+    std::error_code ec;
+    fs::remove(fs::u8path(note), ec); // without it the picture counts as old
+    const auto put = [](void* to, void* data, int size) { static_cast<std::ofstream*>(to)->write(static_cast<const char*>(data), size); };
+    bool ok = false;
+    {
+        std::ofstream f(fs::u8path(file + ".tmp"), std::ios::binary);
+        ok = stbi_write_png_to_func(put, &f, px.w, px.h, 4, px.rgba.data(), px.w * 4) != 0 && f.good();
+    }
+    if (ok) fs::rename(fs::u8path(file + ".tmp"), fs::u8path(file), ec);
+    if (ok && !ec) std::ofstream(fs::u8path(note), std::ios::binary) << stamp; else fs::remove(fs::u8path(file + ".tmp"), ec);
+}
+} // namespace
+
+App::Pixels App::make_thumb(GameData&& d) {
     GameView v(std::make_unique<GameData>(std::move(d)));
     v.upload(r);
     const int w2 = 1200, h2 = 960;
     Texture target(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w2, h2));
-    if (!target) return false;
+    if (!target) return {};
     SDL_SetRenderTarget(r, target.get());
     SDL_SetRenderDrawColor(r, 0, 0, 0, 0);
     SDL_RenderClear(r);
@@ -481,19 +579,95 @@ bool App::make_thumb(GameData&& d, const std::string& file) {
     v.draw(r, {0, 0, float(w2), float(h2)});
     SDL_Surface* raw = SDL_RenderReadPixels(r, nullptr);
     SDL_SetRenderTarget(r, nullptr);
-    SDL_Surface* px = raw ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : nullptr;
-    SDL_DestroySurface(raw);
-    if (!px) return false;
-    std::vector<uint8_t> half(size_t(w2 / 2) * (h2 / 2) * 4);
+    SDL_Surface* px = raw && raw->format != SDL_PIXELFORMAT_RGBA32 ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : raw;
+    if (px != raw) SDL_DestroySurface(raw);
+    if (!px) return {};
+    Pixels half{std::vector<uint8_t>(size_t(w2 / 2) * (h2 / 2) * 4), w2 / 2, h2 / 2};
     const auto* src = static_cast<const uint8_t*>(px->pixels);
     for (int y = 0; y < h2 / 2; y++)
         for (int x = 0; x < w2 / 2; x++)
             for (int c = 0; c < 4; c++) {
                 const uint8_t* p = src + size_t(y) * 2 * px->pitch + x * 8 + c;
-                half[(size_t(y) * (w2 / 2) + x) * 4 + c] = uint8_t((p[0] + p[4] + p[px->pitch] + p[px->pitch + 4] + 2) / 4);
+                half.rgba[(size_t(y) * (w2 / 2) + x) * 4 + c] = uint8_t((p[0] + p[4] + p[px->pitch] + p[px->pitch + 4] + 2) / 4);
             }
     SDL_DestroySurface(px);
-    return stbi_write_png(file.c_str(), w2 / 2, h2 / 2, 4, half.data(), w2 / 2 * 4) != 0;
+    return half;
+}
+
+void App::show_thumb(Entry& e, const Pixels& px) {
+    if (px.rgba.empty()) return;
+    Texture t(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, px.w, px.h));
+    if (!t) return;
+    SDL_UpdateTexture(t.get(), nullptr, px.rgba.data(), px.w * 4);
+    SDL_SetTextureBlendMode(t.get(), SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    e.thumb = std::move(t);
+    e.halo = Halo::make(r, px.rgba.data(), px.w, px.h, px.w * 4);
+    second_dirty = true;
+    redraw();
+}
+
+void App::thumbs_tick(const std::vector<int>& near) {
+    // Those read from disk, as many as fit into a few milliseconds
+    for (const uint64_t start = SDL_GetTicksNS(); !thumbs_read_.empty() && SDL_GetTicksNS() - start < 4'000'000;) {
+        const auto [id, px] = std::move(thumbs_read_.front());
+        thumbs_read_.pop_front();
+        if (auto* e = entry(id); e && !e->thumb) show_thumb(*e, px);
+    }
+    if (!thumbs_read_.empty()) redraw();
+    std::vector<int> order;
+    for (int i : near) if (i < int(games.size())) order.push_back(i);
+    for (int i = 0; i < int(games.size()); i++) order.push_back(i);
+    for (int i : order) { // all are read before any is made
+        auto& e = games[size_t(i)];
+        if (e.thumb_read) continue;
+        e.thumb_read = true;
+        worker->post([this, id = std::string(e.info->id), file = thumb_path(*e.info)] {
+            auto px = std::make_shared<Pixels>(read_thumb(file));
+            finish([this, id, px] { if (auto* e = entry(id)) { e->thumb_known = true; if (!px->rgba.empty()) thumbs_read_.emplace_back(id, std::move(*px)); } });
+        });
+    }
+    for (int i : order) {
+        auto& e = games[size_t(i)];
+        if (e.thumb_checked || !e.thumb_known) continue;
+        e.thumb_checked = true;
+        worker->post([this, id = std::string(e.info->id), rom = e.rom, art = e.art, note = thumb_note(*e.info)] {
+            std::string was;
+            std::getline(std::ifstream(fs::u8path(note)), was);
+            if (!same_stamp(was, thumb_stamp(rom, art))) finish([this, id, rom, art] { if (auto* e = entry(id); e && e->rom == rom && e->art == art) e->thumb_stale = true; });
+        });
+    }
+    // Missing ones first, then those that are out of date, which stay in place meanwhile
+    for (const bool stale : {false, true}) for (int i : order) {
+        if (thumbs_making_ > worker->threads()) return; // one waits, so that no thread is idle
+        auto& e = games[size_t(i)];
+        const bool there = e.thumb || std::any_of(thumbs_read_.begin(), thumbs_read_.end(), [&](const auto& t) { return t.first == e.info->id; });
+        if (!e.thumb_known || e.thumb_wanted || e.thumb_failed || (stale ? !e.thumb_stale : there)) continue;
+        e.thumb_wanted = true;
+        e.thumb_stale = false;
+        thumbs_making_++;
+        worker->post([this, id = std::string(e.info->id), info = e.info, rom = e.rom, art = e.art, file = thumb_path(*e.info), note = thumb_note(*e.info)] {
+            const std::string stamp = thumb_stamp(rom, art);
+            std::shared_ptr<GameData> d = load_game(*info, rom, art, "", 1400, false, true);
+            if (d->error.empty()) { // play a few seconds so the picture shows a game in progress
+                auto& m = *d->machine;
+                m.run(32768 * 3);
+                m.press(gw::Action::GameA, true); m.run(8000);
+                m.press(gw::Action::GameA, false); m.run(32768 * 6);
+            }
+            finish([this, d, id, rom, art, file, note, stamp] {
+                thumbs_making_--;
+                auto* e = entry(id);
+                if (!e) return;
+                e->thumb_wanted = false;
+                if (e->rom != rom || e->art != art) return; // the artwork was replaced meanwhile
+                e->error = d->error;
+                auto px = std::make_shared<Pixels>(d->error.empty() ? make_thumb(std::move(*d)) : Pixels{});
+                if (px->rgba.empty()) { e->thumb_failed = true; return; }
+                show_thumb(*e, *px);
+                worker->post([px, file, note, stamp] { write_thumb(*px, file, note, stamp); }, true);
+            });
+        });
+    }
 }
 
 void App::run_finished() {
@@ -518,40 +692,65 @@ void App::apply_mode() {
     second_dirty = true;
 }
 
-void App::next_mode() {
+void App::next_mode(int way) {
+    constexpr Mode all[] = {Mode::Light, Mode::Dark, Mode::System};
+    const int now = mode == Mode::Light ? 0 : mode == Mode::Dark ? 1 : 2;
     mode_fixed = false;
-    mode = mode == Mode::System ? Mode::Light : mode == Mode::Light ? Mode::Dark : Mode::System;
+    mode = all[(now + 3 + way) % 3];
     apply_mode();
     save_settings();
 }
 
-// A disc (empty: light, full: dark, half: as the system) and the word for it. `width` is the room it took.
-bool App::mode_button(float right, float y, float height, float& width, bool small) {
-    const char* word = mode == Mode::Light ? "Light" : mode == Mode::Dark ? "Dark" : "Auto";
-    const float size = 15 * s, disc = 13 * s, pad = 10 * s;
-    width = pad * 2 + disc + (small ? 0 : 7 * s + g->text_width("Light", size, Weight::SemiBold));
-    const SDL_FRect b{right - width, y, width, height};
-    const bool hot = hover(b), hit = button(b, "");
-    const SDL_FRect d{b.x + pad, y + (height - disc) / 2, disc, disc};
-    const float line = std::max(1.f, 1.5f * s);
-    g->outline(d, disc / 2, line, theme.ink, mode == Mode::Dark ? theme.ink : hot ? theme.raised : theme.back);
-    if (mode == Mode::System) { // right half
-        const SDL_Rect clip{int(d.x + disc / 2), int(d.y), int(disc / 2) + 2, int(disc) + 2};
-        SDL_SetRenderClipRect(r, &clip);
-        g->round(d, disc / 2, theme.ink);
-        SDL_SetRenderClipRect(r, nullptr);
-    }
-    if (!small) g->text(word, d.x + disc + 7 * s, y + (height - size) / 2, size, theme.ink, Weight::SemiBold);
+void App::toggle_mode() {
+    mode_fixed = false;
+    mode = dark() ? Mode::Light : Mode::Dark;
+    apply_mode();
+    save_settings();
+}
+
+// Shows what a press brings: the moon while it is light.
+bool App::mode_button(const SDL_FRect& b, bool on) {
+    const bool hit = button(b, "", on);
+    const float size = std::round(22 * s);
+    g->icon(dark() ? Icon::Sun : Icon::Moon, b.x + (b.w - size) / 2, b.y + (b.h - size) / 2, size, on ? theme.back : theme.ink);
     return hit;
 }
 
+// --- what lies over the screen -----------------------------------------------
+
+void App::press_begins() {
+    presses++;
+    const bool in = modal.display == drawing && hover(modal.box);
+    outside_[drawing] = modal.id && !in ? modal.id : 0;
+}
+
+void App::press_ends() {
+    const int from = outside_[drawing];
+    outside_[drawing] = 0;
+    if (!from || from != modal.id || (modal.display == drawing && hover(modal.box))) return;
+    dismissed = from;
+    clicked = false;
+    second_dirty = true;
+    redraw();
+}
+
+void App::leave_panel() {
+    if (!panel || panel->stays) return;
+    const auto f = panel->choices.back().second;
+    panel.reset();
+    second_dirty = true;
+    redraw();
+    f();
+}
+
 void App::touch(int phase, float x, float y) {
-    if (phase == 0) { touch_x = x; touch_y = y; pressed = true; }
     mx = x; my = y;
+    if (phase == 0) { touch_x = x; touch_y = y; pressed = true; press_begins(); }
     if (phase != 2) return;
     pressed = false;
     // a tap, not the end of a scroll
     if (std::abs(x - touch_x) + std::abs(y - touch_y) < 14 * s) clicked = true;
+    press_ends();
 }
 
 bool App::real_pad(SDL_JoystickID id) {
@@ -603,6 +802,7 @@ void App::draw_second(const std::function<void()>& draw) {
     const bool c0 = clicked, p0 = pressed;
     w = float(second.w); h = float(second.h); s = second.scale;
     mx = px; my = py; touch_x = tx; touch_y = ty; pressed = down; clicked = false;
+    drawing = 1;
     bool ended = false;
     for (auto& t : second_events) if (t.id == 0) { touch(t.phase, t.x, t.y); ended = t.phase == 2; }
     SDL_SetRenderTarget(r, target.get());
@@ -619,6 +819,7 @@ void App::draw_second(const std::function<void()>& draw) {
     if (ended) mx = my = -1;
     px = mx; py = my; tx = touch_x; ty = touch_y; down = pressed;
     w = w0; h = h0; s = s0; mx = mx0; my = my0; touch_x = tx0; touch_y = ty0; clicked = c0; pressed = p0;
+    drawing = 0;
 }
 
 #ifdef __ANDROID__

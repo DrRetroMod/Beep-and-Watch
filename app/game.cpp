@@ -16,6 +16,12 @@ bool named(const char* games, const char* id) {
     return !*games || all.find(" " + std::string(std::strncmp(id, "gnw_", 4) ? id : id + 4) + " ") != std::string::npos;
 }
 
+std::string view_label(std::string n) {
+    constexpr const char* words[][2] = {{"Unit and Backdrop", "With backdrop"}, {"Unit Only", "Device only"}, {"Backgrounds Only", "Screens only"}, {"Background Only", "Screen only"}, {" (No Shadow)", ", no shadow"}, {" (No Reflection)", ", no reflection"}};
+    for (auto& w : words) if (const auto at = n.find(w[0]); at != std::string::npos) n.replace(at, std::char_traits<char>::length(w[0]), w[1]);
+    return n;
+}
+
 bool is_screen_view(const gw::View& v) {
     if (v.name.rfind("Background Only", 0) == 0 || v.name.rfind("Backgrounds Only", 0) == 0) return true; // as the usual packs name them
     return std::none_of(v.items.begin(), v.items.end(), [](const gw::LayoutItem& i) { return !i.image.empty(); }); // the plain LCD
@@ -35,7 +41,7 @@ void load_view_images(GameData& d, const std::string& art_zip, int quality) {
     }
 }
 
-void load_art(GameData& d, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only) {
+void load_art(GameData& d, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only, bool still) {
     const auto& g = *d.info;
     d.views.clear();
     if (!art_zip.empty()) {
@@ -52,10 +58,11 @@ void load_art(GameData& d, const std::string& art_zip, const std::string& view_n
     if (screen_only) for (size_t i = d.views.size(); i-- > 0;) if (is_screen_view(d.views[i])) d.view = int(i); // the first one
     d.views.push_back(gw::plain_view(g));
     for (size_t i = 0; i < d.views.size(); i++) if (d.views[i].name == view_name) d.view = int(i);
+    if (still) { auto& all = d.views[size_t(d.view)].items; all.erase(std::remove_if(all.begin(), all.end(), [](const gw::LayoutItem& i) { return i.port >= 0; }), all.end()); }
     load_view_images(d, art_zip, quality);
 }
 
-std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& rom_zip, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only) {
+std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& rom_zip, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only, bool still) {
     auto d = std::make_unique<GameData>();
     d->info = &g;
     auto zip = gw::Zip::open(rom_zip);
@@ -65,13 +72,15 @@ std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& ro
     d->rom_note = rs->warning;
     d->machine = std::make_unique<gw::Machine>(g);
     if (!d->machine->load(rs->rom, rs->melody)) { d->error = "The program ROM has the wrong size"; return d; }
+    d->twin = std::make_unique<gw::Machine>(g);
+    d->twin->load(rs->rom, rs->melody);
     for (int i = 0; i < g.screen_count; i++) {
         // two-screen games are half size in MAME; draw them at full detail
         const int k = g.screens[i].h < 800 && g.screen_count > 1 ? 2 : 1;
         d->panels.push_back(gw::LcdPanel::build(rs->svgs[i], g.screens[i].w * k, g.screens[i].h * k));
         if (!d->panels.back() || !d->panels.back()->segment_count()) { d->error = "The LCD graphics could not be read"; return d; }
     }
-    load_art(*d, art_zip, view_name, quality, screen_only);
+    load_art(*d, art_zip, view_name, quality, screen_only, still);
     return d;
 }
 
@@ -84,13 +93,189 @@ void GameView::upload(SDL_Renderer* r) {
         SDL_SetTextureScaleMode(t.t.get(), SDL_SCALEMODE_LINEAR);
         tex_[name] = std::move(t);
     }
-    data->images.clear(); // the GPU has them now
     if (screens_.empty())
         for (auto& p : data->panels) {
             screens_.emplace_back(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, p->width(), p->height()));
             SDL_UpdateTexture(screens_.back().get(), nullptr, p->pixels(), p->width() * 4);
             SDL_SetTextureScaleMode(screens_.back().get(), SDL_SCALEMODE_LINEAR);
         }
+    if (!data->images.empty()) { trim_pressed(r); make_shades(r); }
+    data->images.clear(); // the GPU has them now
+}
+
+// The packs cut these pictures out as large diamonds, with some of the surface and of the names next to the button. That fits the
+// unit they were made for only. What differs between the unit with and without one is the button itself: only that stays.
+void GameView::trim_pressed(SDL_Renderer* r) {
+    alike_.clear();
+    std::map<std::string, std::vector<float>> masks;
+    for (auto& it : data->views[data->view].items) {
+        const auto img = data->images.find(it.image);
+        const auto f = tex_.find(it.image);
+        if (it.port < 0 || it.screen >= 0 || it.image.empty() || it.blend != gw::Blend::Alpha || img == data->images.end() || f == tex_.end()) continue;
+        const Tex& x = f->second;
+        const int w = x.w, h = x.h, cx = it.flip_x ? x.fw - x.x - x.w : x.x, cy = it.flip_y ? x.fh - x.y - x.h : x.y;
+        const gw::RectF at{it.bounds.x + it.bounds.w * cx / x.fw, it.bounds.y + it.bounds.h * cy / x.fh, it.bounds.w * x.w / x.fw, it.bounds.h * x.h / x.fh};
+        const auto up = read(r, at, w, h);
+        forced_ = &it;
+        const auto down = read(r, at, w, h);
+        forced_ = nullptr;
+        if (up.empty() || down.empty()) continue;
+        const size_t n = size_t(w) * h;
+        std::vector<char> in(n, 0); // over 3x3, so that single pixels do not count
+        size_t count = 0;
+        for (int y = 1; y + 1 < h; y++) for (int a = 1; a + 1 < w; a++) {
+            int most = 0;
+            for (int c = 0; c < 3; c++) {
+                int sum = 0;
+                for (int b = -1; b <= 1; b++) for (int e = -1; e <= 1; e++) { const size_t q = (size_t(y + b) * w + a + e) * 4 + c; sum += std::abs(up[q] - down[q]); }
+                most = std::max(most, sum / 9);
+            }
+            if (most > 9) { in[size_t(y) * w + a] = 1; count++; }
+        }
+        auto& mask = masks[it.image];
+        if (mask.empty()) mask.assign(n, 0);
+        if (count) { // the largest piece, and others that are not just specks
+            std::vector<int> id(n, 0);
+            std::vector<size_t> sizes{0}, todo;
+            for (size_t i = 0; i < n; i++) {
+                if (!in[i] || id[i]) continue;
+                sizes.push_back(0);
+                id[i] = int(sizes.size()) - 1;
+                todo.push_back(i);
+                while (!todo.empty()) { // nothing is at the very edge, so all neighbours exist
+                    const size_t j = todo.back();
+                    todo.pop_back();
+                    sizes.back()++;
+                    for (const size_t q : {j - 1, j + 1, j - w, j + w}) if (in[q] && !id[q]) { id[q] = id[i]; todo.push_back(q); }
+                }
+            }
+            const size_t most = *std::max_element(sizes.begin(), sizes.end());
+            for (size_t i = 0; i < n; i++) if (in[i] && sizes[size_t(id[i])] * 12 < most) in[i] = 0;
+        }
+        if (count < n / 200) { alike_.insert(it.image); continue; }
+        // Its rim and its face may hardly differ in places, so take the outline around all that does. What this adds beside the
+        // button is alike in both pictures.
+        std::vector<std::pair<int, int>> ends; // by rows, the leftmost and rightmost
+        for (int y = 0; y < h; y++) {
+            const auto line = in.begin() + std::ptrdiff_t(size_t(y) * w);
+            int l = 0, e = w - 1;
+            while (l < w && !line[l]) l++;
+            if (l == w) continue;
+            while (!line[e]) e--;
+            ends.push_back({l, y}); ends.push_back({e, y});
+        }
+        const auto turn = [](const std::pair<int, int>& o, const std::pair<int, int>& p, const std::pair<int, int>& q) { return (p.first - o.first) * (q.second - o.second) - (p.second - o.second) * (q.first - o.first); };
+        std::vector<int> from(size_t(h), w), to(size_t(h), -1);
+        for (const int side : {1, -1}) { // the left and the right half of the outline, from top to bottom
+            std::vector<std::pair<int, int>> chain;
+            for (size_t i = side > 0 ? 0 : 1; i < ends.size(); i += 2) {
+                while (chain.size() > 1 && turn(chain[chain.size() - 2], chain.back(), ends[i]) * side >= 0) chain.pop_back();
+                chain.push_back(ends[i]);
+            }
+            for (size_t i = 0; i + 1 < chain.size(); i++) for (int y = chain[i].second; y <= chain[i + 1].second; y++) {
+                const float x = chain[i].first + float(chain[i + 1].first - chain[i].first) * float(y - chain[i].second) / float(chain[i + 1].second - chain[i].second);
+                if (side > 0) from[size_t(y)] = std::min(from[size_t(y)], int(std::floor(x))); else to[size_t(y)] = std::max(to[size_t(y)], int(std::ceil(x)));
+            }
+        }
+        for (int y = 0; y < h; y++) for (int e = from[size_t(y)]; e <= std::min(w - 1, to[size_t(y)]); e++) in[size_t(y) * w + e] = 1;
+        // and all that is inside of it
+        std::vector<char> out(n, 0);
+        std::vector<size_t> todo;
+        const auto visit = [&](size_t i) { if (!out[i] && !in[i]) { out[i] = 1; todo.push_back(i); } };
+        for (int a = 0; a < w; a++) { visit(size_t(a)); visit(n - 1 - size_t(a)); }
+        for (int y = 0; y < h; y++) { visit(size_t(y) * w); visit(size_t(y) * w + w - 1); }
+        while (!todo.empty()) {
+            const size_t j = todo.back();
+            todo.pop_back();
+            const int a = int(j % size_t(w)), y = int(j / size_t(w));
+            if (a > 0) visit(j - 1);
+            if (a + 1 < w) visit(j + 1);
+            if (y > 0) visit(j - w);
+            if (y + 1 < h) visit(j + w);
+        }
+        for (int y = 0; y < h; y++) for (int a = 0; a < w; a++) { // a soft edge of two pixels
+            float near = 9;
+            for (int b = std::max(0, y - 3); b <= std::min(h - 1, y + 3); b++) for (int e = std::max(0, a - 3); e <= std::min(w - 1, a + 3); e++) if (!out[size_t(b) * w + e]) near = std::min(near, std::hypot(float(b - y), float(e - a)));
+            const size_t q = it.flip_y ? size_t(h - 1 - y) * w : size_t(y) * w;
+            float& m = mask[q + size_t(it.flip_x ? w - 1 - a : a)];
+            m = std::max(m, std::clamp((3 - near) / 2, 0.f, 1.f));
+        }
+        alike_.erase(it.image);
+    }
+    for (auto& [name, mask] : masks) {
+        auto& img = data->images[name];
+        for (size_t i = 0; i < mask.size(); i++) img.rgba[i * 4 + 3] = uint8_t(img.rgba[i * 4 + 3] * mask[i] + .5f);
+        SDL_UpdateTexture(tex_[name].t.get(), nullptr, img.rgba.data(), img.w * 4);
+        if (SDL_getenv("GW_ALIKE") && alike_.count(name)) SDL_Log("alike %s %s", data->info->id, name.c_str());
+    }
+}
+
+// For the others the shape is found by its colour, in the box that kPressed gives. Arms of a cross and halves of a rocker fade towards
+// the middle, as if they went down on that side.
+void GameView::make_shades(SDL_Renderer* r) {
+    shades_.clear();
+    const gw::RectF* unit = unit_box();
+    for (auto& s : places()) {
+        if (!s.printed || shades_.count(s.input) || s.shade.w <= 0 || s.shade.h <= 0) continue;
+        const float k = std::max(.05f, unit ? detail({s.shade.x, s.shade.y, s.shade.w, s.shade.h}) : 1);
+        const int w = std::clamp(int(s.shade.w * k), 12, 400), h = std::clamp(int(s.shade.h * k), 12, 400);
+        const auto px = read(r, {s.shade.x, s.shade.y, s.shade.w, s.shade.h}, w, h);
+        if (px.empty()) continue;
+        const size_t n = size_t(w) * h;
+        int usual[3];
+        for (size_t c = 0; c < 3; c++) {
+            std::vector<uint8_t> v;
+            for (int y = h / 4; y < h * 3 / 4; y++) for (int x = w / 4; x < w * 3 / 4; x++) v.push_back(px[(size_t(y) * w + x) * 4 + c]);
+            std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(v.size() / 2), v.end());
+            usual[c] = v[v.size() / 2];
+        }
+        std::vector<char> out(n, 0);
+        std::vector<size_t> todo;
+        const auto other = [&](size_t i) { // not of the button
+            int d = 0;
+            for (size_t c = 0; c < 3; c++) d = std::max(d, std::abs(px[i * 4 + c] - usual[c]));
+            return s.line ? d < 60 : d > 62;
+        };
+        const auto visit = [&](size_t i) { if (!out[i] && other(i)) { out[i] = 1; todo.push_back(i); } };
+        for (int a = 0; a < w; a++) { visit(size_t(a)); visit(n - 1 - size_t(a)); }
+        for (int y = 0; y < h; y++) { visit(size_t(y) * w); visit(size_t(y) * w + w - 1); }
+        size_t gone = 0;
+        while (!todo.empty()) {
+            const size_t j = todo.back();
+            todo.pop_back();
+            gone++;
+            const int a = int(j % size_t(w)), y = int(j / size_t(w));
+            if (a > 0) visit(j - 1);
+            if (a + 1 < w) visit(j + 1);
+            if (y > 0) visit(j - w);
+            if (y + 1 < h) visit(j + w);
+        }
+        const bool plain = s.round || gone > n * 7 / 10; // no clear shape: a round box
+        const auto act = data->info->inputs[s.input].action;
+        const auto is = [&](gw::Action a, gw::Action l, gw::Action q) { return act == a || act == l || act == q; };
+        const float radius = std::min(w, h) * (act <= gw::Action::RRight && !s.round ? .12f : .5f);
+        std::vector<uint8_t> to(n * 4, 255);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            float a = 0;
+            const float px_ = x + .5f, py = y + .5f, qx = std::fabs(px_ - w / 2.f) - w / 2.f + radius, qy = std::fabs(py - h / 2.f) - h / 2.f + radius;
+            if (plain) a = std::clamp(.5f - (std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) + std::min(std::max(qx, qy), 0.f) - radius), 0.f, 1.f);
+            else {
+                int in = 0, all = 0;
+                for (int b = -2; b <= 2; b++) for (int e = -2; e <= 2; e++) { const int xx = x + e, yy = y + b; all++; in += xx >= 0 && yy >= 0 && xx < w && yy < h && !out[size_t(yy) * w + xx]; }
+                a = float(in) / float(all);
+                if (radius > std::min(w, h) * .4f) a = std::min(a, std::clamp(.5f - (std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) + std::min(std::max(qx, qy), 0.f) - radius), 0.f, 1.f));
+            }
+            const float deep = is(gw::Action::Up, gw::Action::LUp, gw::Action::RUp) ? 1 - py / h : is(gw::Action::Down, gw::Action::LDown, gw::Action::RDown) ? py / h
+                             : is(gw::Action::Left, gw::Action::LLeft, gw::Action::RLeft) ? 1 - px_ / w : is(gw::Action::Right, gw::Action::LRight, gw::Action::RRight) ? px_ / w : 1;
+            if (!s.line && !s.round) a *= std::clamp(deep / .45f, 0.f, 1.f);
+            to[(size_t(y) * w + x) * 4 + 3] = uint8_t(a * 255 + .5f);
+        }
+        Texture t(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h));
+        if (!t) continue;
+        SDL_UpdateTexture(t.get(), nullptr, to.data(), w * 4);
+        SDL_SetTextureBlendMode(t.get(), SDL_BLENDMODE_BLEND);
+        shades_[s.input] = std::move(t);
+    }
 }
 
 bool GameView::update(const gw::Snapshot& now, float ghost) {
@@ -319,7 +504,7 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
         if (only_ && it.port < 0) continue; // just what is held
         if (blank_ && it.screen >= 0) t = nullptr;
         if (it.port >= 0) {
-            if (still_ || !from_->shown_.pressed(it.port, it.mask)) continue;
+            if (forced_ ? forced_ != &it : still_ || !from_->shown_.pressed(it.port, it.mask)) continue;
         }
         const SDL_BlendMode mode = it.blend == gw::Blend::None ? SDL_BLENDMODE_NONE : it.blend == gw::Blend::Multiply ? SDL_BLENDMODE_MOD
                                  : it.blend == gw::Blend::Add ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND;
@@ -341,7 +526,13 @@ void GameView::draw(SDL_Renderer* r, SDL_FRect area, const gw::RectF* region, bo
             for (SDL_FRect* b : {&h.box, &h.shade}) *b = {ox + b->x * k, oy + b->y * k, b->w * k, b->h * k};
             const auto& info = *data->info;
             const auto& in = info.inputs[h.input];
-            if (h.printed && from_->shown_.pressed(in.port, in.mask)) Gfx(r).round(h.shade, std::min(h.shade.w, h.shade.h) * (info.inputs[h.input].action <= gw::Action::RRight && std::fabs(h.shade.w - h.shade.h) > 2 ? .12f : .5f), h.light ? Color{255, 255, 255, 85} : Color{0, 0, 0, 150});
+            if (!h.printed || !from_->shown_.pressed(in.port, in.mask)) continue;
+            const auto shade = shades_.find(h.input);
+            if (shade == shades_.end()) continue;
+            const Uint8 c = h.light ? 255 : 0;
+            SDL_SetTextureColorMod(shade->second.get(), c, c, c);
+            SDL_SetTextureAlphaMod(shade->second.get(), h.line ? 200 : h.light ? 95 : 150);
+            SDL_RenderTexture(r, shade->second.get(), nullptr, &h.shade);
         }
     }
     SDL_SetRenderClipRect(r, nullptr);
@@ -362,7 +553,12 @@ std::vector<HitArea> GameView::places() const {
             const int cx = it.flip_x ? x.fw - x.x - x.w : x.x, cy = it.flip_y ? x.fh - x.y - x.h : x.y;
             b = {b.x + b.w * cx / x.fw, b.y + b.h * cy / x.fh, b.w * x.w / x.fw, b.h * x.h / x.fh};
         }
-        for (int i = 0; i < info.input_count; i++) if (info.inputs[i].port == it.port && info.inputs[i].mask == it.mask) { r.push_back({b, i}); has[i] = true; }
+        for (int i = 0; i < info.input_count; i++) if (info.inputs[i].port == it.port && info.inputs[i].mask == it.mask) {
+            HitArea h{b, i};
+            if (alike_.count(it.image)) { h.printed = true; h.light = true; h.shade = {b.x + b.w * .19f, b.y + b.h * .32f, b.w * .62f, b.h * .36f}; } // its picture shows the button as it always is
+            r.push_back(h);
+            has[i] = true;
+        }
     }
     for (auto& spot : kHotspots) {
         if (std::strcmp(spot.game, info.id)) continue;
@@ -370,8 +566,9 @@ std::vector<HitArea> GameView::places() const {
             if (it.image != spot.image) continue;
             const SDL_FRect b{it.bounds.x + it.bounds.w * spot.x0, it.bounds.y + it.bounds.h * spot.y0, it.bounds.w * (spot.x1 - spot.x0), it.bounds.h * (spot.y1 - spot.y0)};
             for (int i = 0; i < info.input_count; i++) if (info.inputs[i].action == spot.act && !has[i]) {
-                HitArea h{b, i, true, false, b};
-                for (auto& p : kPressed) if (p.act == spot.act && named(p.games, info.id)) { h.shade = {it.bounds.x + it.bounds.w * p.x0, it.bounds.y + it.bounds.h * p.y0, it.bounds.w * (p.x1 - p.x0), it.bounds.h * (p.y1 - p.y0)}; h.light = p.light; }
+                HitArea h{b, i, true, false, false, false, b};
+                if (spot.act >= gw::Action::Alarm) h.shade = {b.x + b.w * .2f, b.y + b.h * .2f, b.w * .6f, b.h * .6f}; // the dot, not what is around it
+                for (auto& p : kPressed) if (p.act == spot.act && named(p.games, info.id)) { h.shade = {it.bounds.x + it.bounds.w * p.x0, it.bounds.y + it.bounds.h * p.y0, it.bounds.w * (p.x1 - p.x0), it.bounds.h * (p.y1 - p.y0)}; h.light = p.light; h.line = p.line; h.round = p.round; }
                 r.push_back(h);
             }
             break;

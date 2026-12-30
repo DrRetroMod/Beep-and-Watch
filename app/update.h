@@ -22,9 +22,10 @@ enum class Answer { Newer, None, Failed };
 Answer choose(const std::string& json, const std::string& current, Release& out, std::string& error);
 
 // Where things may come from. `root` is only ever something else in the tests.
+#define GW_PROJECT "DrRetroMod/Beep-and-Watch" // on GitHub; the only place that says so
 struct Source {
-    std::string api = "https://api.github.com/repos/DrRetroMod/Crystal32/releases?per_page=30";
-    std::string pages = "https://github.com/DrRetroMod/Crystal32/releases/";
+    std::string api = "https://api.github.com/repos/" GW_PROJECT "/releases?per_page=30";
+    std::string pages = "https://github.com/" GW_PROJECT "/releases/";
 };
 const Source& source();
 #ifdef GW_UPDATE_TEST

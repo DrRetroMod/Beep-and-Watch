@@ -4,7 +4,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
+#include <sstream>
+#include <string>
+#include <vector>
 using namespace ui;
 static int bad = 0;
 static void expect(bool ok, const std::string& what) { if (!ok) { bad++; std::printf("FAILED %s\n", what.c_str()); } }
@@ -26,8 +30,61 @@ static std::string doubled(const Controls& c, const gw::GameInfo& g) {
     return "";
 }
 
+// Every game against what was agreed (controls_table.inc)
+static int source_of(Device d, const std::string& n) {
+    if (d == kKeys) {
+        static const std::map<std::string, int> keys = {{"UP", SDL_SCANCODE_UP}, {"DOWN", SDL_SCANCODE_DOWN}, {"LEFT", SDL_SCANCODE_LEFT}, {"RIGHT", SDL_SCANCODE_RIGHT}, {"SPACE", SDL_SCANCODE_SPACE}, {"RETURN", SDL_SCANCODE_RETURN},
+            {"BACKSPACE", SDL_SCANCODE_BACKSPACE}, {"SLASH", SDL_SCANCODE_SLASH}, {"KP_1", SDL_SCANCODE_KP_1}, {"KP_3", SDL_SCANCODE_KP_3}, {"KP_7", SDL_SCANCODE_KP_7}, {"KP_9", SDL_SCANCODE_KP_9}};
+        if (const auto k = keys.find(n); k != keys.end()) return k->second;
+        return n.size() == 1 && n[0] >= 'A' && n[0] <= 'Z' ? SDL_SCANCODE_A + n[0] - 'A' : n.size() == 1 && n[0] >= '1' && n[0] <= '9' ? SDL_SCANCODE_1 + n[0] - '1' : -1;
+    }
+    static const std::map<std::string, int> pad = {{"du", SDL_GAMEPAD_BUTTON_DPAD_UP}, {"dd", SDL_GAMEPAD_BUTTON_DPAD_DOWN}, {"dl", SDL_GAMEPAD_BUTTON_DPAD_LEFT}, {"dr", SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
+        {"lu", axis_source(SDL_GAMEPAD_AXIS_LEFTY, false)}, {"ld", axis_source(SDL_GAMEPAD_AXIS_LEFTY, true)}, {"ll", axis_source(SDL_GAMEPAD_AXIS_LEFTX, false)}, {"lr", axis_source(SDL_GAMEPAD_AXIS_LEFTX, true)},
+        {"ru", axis_source(SDL_GAMEPAD_AXIS_RIGHTY, false)}, {"rd", axis_source(SDL_GAMEPAD_AXIS_RIGHTY, true)}, {"rl", axis_source(SDL_GAMEPAD_AXIS_RIGHTX, false)}, {"rr", axis_source(SDL_GAMEPAD_AXIS_RIGHTX, true)},
+        {"S", SDL_GAMEPAD_BUTTON_SOUTH}, {"E", SDL_GAMEPAD_BUTTON_EAST}, {"W", SDL_GAMEPAD_BUTTON_WEST}, {"N", SDL_GAMEPAD_BUTTON_NORTH}, {"L1", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, {"R1", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
+        {"L2", axis_source(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true)}, {"R2", axis_source(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true)}, {"start", SDL_GAMEPAD_BUTTON_START}, {"select", SDL_GAMEPAD_BUTTON_BACK}};
+    const auto b = pad.find(n);
+    return b == pad.end() ? -1 : b->second;
+}
+static void agreed() {
+    static const struct { const char *game, *action, *pad, *keys; } table[] = {
+#include "controls_table.inc"
+    };
+    const char* names[] = {"Up", "Down", "Left", "Right", "LUp", "LDown", "LLeft", "LRight", "RUp", "RDown", "RLeft", "RRight", "Button1", "Button2", "Button3", "GameA", "GameB", "Time", "Alarm", "Acl"};
+    const Controls c;
+    std::map<std::string, std::set<int>> seen;
+    for (auto& t : table) {
+        const auto* g = gw::find_game(t.game);
+        std::string a = t.action;
+        int slot = 0;
+        if (a[0] == 'P' && a[2] == '.') { slot = (a[1] - '0') * 100; a = a.substr(3); }
+        const auto n = std::find(std::begin(names), std::end(names), a);
+        expect(g && n != std::end(names), std::string("table: ") + t.game + " " + t.action);
+        if (!g || n == std::end(names)) continue;
+        slot += int(n - names);
+        seen[t.game].insert(slot);
+        for (const Device d : {kPad, kKeys}) {
+            std::istringstream in(d == kPad ? t.pad : t.keys);
+            std::vector<int> want;
+            for (std::string s; in >> s;) { want.push_back(source_of(d, s)); expect(want.back() >= 0, "table: " + s); }
+            auto is = c.get(t.game, d, slot);
+            const std::string what = std::string(t.game) + " " + t.action + (d == kPad ? " on the controller" : " on the keyboard");
+            expect(is.empty() == want.empty() && (is.empty() || is[0] == want[0]), what + ": shown first");
+            std::sort(is.begin(), is.end()); std::sort(want.begin(), want.end());
+            expect(is == want, what);
+        }
+    }
+    for (auto* g : gw::all_games()) if (!*g->parent) { const auto s = slots_of(*g); expect(seen[g->id] == std::set<int>(s.begin(), s.end()), std::string(g->id) + ": all in the table"); }
+    // other versions of a unit are played like it
+    for (auto* g : gw::all_games()) if (*g->parent) for (int s : slots_of(*g)) for (const Device d : {kPad, kKeys}) if (const auto* p = gw::find_game(g->parent)) {
+        const auto has = slots_of(*p);
+        if (std::find(has.begin(), has.end(), s) != has.end()) expect(c.get(g->id, d, s) == c.get(p->id, d, s), std::string(g->id) + " like " + p->id + ": " + slot_name(*g, s));
+    }
+}
+
 int main() {
     SDL_Init(SDL_INIT_EVENTS);
+    agreed();
     Controls c;
     for (auto* g : gw::all_games()) {
         expect(doubled(c, *g).empty(), doubled(c, *g));
@@ -35,7 +92,7 @@ int main() {
         for (int i = 0; i < g->input_count; i++) second |= g->inputs[i].player != 0;
         for (int s : slots_of(*g)) {
             expect(!c.get(g->id, kKeys, s).empty(), std::string(g->id) + ": no key for " + slot_name(*g, s));
-            if (s % 100 != int(gw::Action::Acl)) expect(!c.get(g->id, kPad, s).empty(), std::string(g->id) + ": no button for " + slot_name(*g, s));
+            if (const int a = s % 100; a != int(gw::Action::Acl) && a != int(gw::Action::Time) && a != int(gw::Action::Alarm)) expect(!c.get(g->id, kPad, s).empty(), std::string(g->id) + ": no button for " + slot_name(*g, s));
             expect(!slot_name(*g, s).empty(), std::string(g->id) + ": action without a name");
         }
         if (second && !two_player(*g)) std::printf("note: %s has inputs of player 2 on one set of keys\n", g->id);
@@ -90,7 +147,7 @@ int main() {
     c.assign(kong, false, kPad, jump, axis_source(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true));
     c.assign(ball, true, kKeys, left, SDL_SCANCODE_J);
     expect(c.bound(kong, kKeys, left, SDL_SCANCODE_LEFT) && c.bound(ball, kKeys, left, SDL_SCANCODE_J), "one game only");
-    const auto file = (std::filesystem::temp_directory_path() / "crystal32-controls-test.txt").u8string();
+    const auto file = (std::filesystem::temp_directory_path() / "beepwatch-controls-test.txt").u8string();
     c.save(file);
     Controls r;
     r.load(file);
@@ -109,6 +166,18 @@ int main() {
         expect(o.get("gnw_ball", kKeys, kSlotMenu) == std::vector<int>({25, 20}), "old library and Options keys both open the menu");
         expect(o.bound(kong, kPad, 0, SDL_GAMEPAD_BUTTON_RIGHT_STICK) && !o.bound(kong, kPad, kSlotLayout, SDL_GAMEPAD_BUTTON_RIGHT_STICK), "the user's own use of the right stick stays");
         for (auto* g : gw::all_games()) expect(doubled(o, *g).empty(), "old settings: " + doubled(o, *g));
+    }
+    { // settings of 0.0.4 with buttons for the clock, which are now the shoulders of a game: the user's choice wins, the game keeps its others
+        const int L2 = axis_source(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true), time = int(gw::Action::Time), alarm = int(gw::Action::Alarm);
+        { std::ofstream f(std::filesystem::u8path(file)); f << "pad * " << time << " " << L2 << "\npad gnw_egg " << alarm << " 10\npad gnw_ball 2 9\nkeys * " << kSlotLayout << " 9\n"; }
+        Controls o;
+        o.load(file);
+        std::filesystem::remove(std::filesystem::u8path(file));
+        expect(o.get("gnw_dkong", kPad, time) == std::vector<int>{L2} && !o.bound(kong, kPad, jump, L2) && o.bound(kong, kPad, jump, axis_source(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true)), "0.0.4: Time on L2 stays");
+        expect(o.get("gnw_egg", kPad, alarm) == std::vector<int>{SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER} && !o.bound(*gw::find_game("gnw_egg"), kPad, int(gw::Action::RUp), SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), "0.0.4: Alarm on R1 in one game stays");
+        expect(o.get("gnw_ball", kPad, left) == std::vector<int>{SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, "0.0.4: only L1 stays only L1");
+        expect(o.get("gnw_ball", kKeys, kSlotLayout) == std::vector<int>{SDL_SCANCODE_F}, "0.0.4: F for the next layout stays");
+        for (auto* g : gw::all_games()) expect(doubled(o, *g).empty(), "settings of 0.0.4: " + doubled(o, *g));
     }
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);
     return bad != 0;

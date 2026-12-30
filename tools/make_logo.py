@@ -1,130 +1,158 @@
 #!/usr/bin/env python3
-"""Draws the logo, the app icons and the splash screen's digits from one set of shapes.
-Run from anywhere after changing the design: python3 tools/make_logo.py (needs Pillow and fontTools; the icns needs a Mac)."""
-import os, subprocess, tempfile
-from PIL import Image, ImageDraw, ImageFont
-from fontTools.ttLib import TTFont
-from fontTools.pens.svgPathPen import SVGPathPen
-from fontTools.pens.transformPen import TransformPen
+"""Draws the logo, the app icons and the sound of the start screen from one set of shapes: a button that beeps.
+Run from anywhere after changing the design: python3 tools/make_logo.py (needs Pillow; the icns needs a Mac)."""
+import math, os, struct, subprocess, tempfile
+from PIL import Image, ImageDraw
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 A = os.path.join(ROOT, 'assets')
-RED, INK, GLASS, GHOST, SHADE = '#A8232B', '#20231C', '#C9CEC0', '#B9BFAD', '#A5AC98'
-MARK_H = 31               # as in app/splash.cpp
-ON = {'3': 'abcdg', '2': 'abged', '8': 'abcdefg'}
-FONT = os.path.join(A, 'Barlow-SemiBold.ttf')
+RED, SHINE, INK, LCD, GHOST = '#BE2430', '#DE5C62', '#20231C', '#C4CBB8', '#B4BCA7'
+NIGHT, PALE, DIM = '#1B1E19', '#E4E9DC', '#2C3129'
 
-def digit(x, y, w, h, t, segs, skew=.07):
-    """Polygons of a seven-segment digit; the ends are cut so that neighbours meet at an angle."""
-    m, k, c = y + h / 2, t / 2, .06 * t
-    def across(cy): return [(x + k + c, cy), (x + t + c, cy - k), (x + w - t - c, cy - k), (x + w - k - c, cy), (x + w - t - c, cy + k), (x + t + c, cy + k)]
-    def down(cx, a, b): return [(cx, a + c), (cx + k, a + k + c), (cx + k, b - k - c), (cx, b - c), (cx - k, b - k - c), (cx - k, a + k + c)]
-    l, r, top, bot = x + k, x + w - k, y + k, y + h - k
-    all_ = {'a': across(top), 'g': across(m), 'd': across(bot), 'f': down(l, top, m), 'e': down(l, m, bot), 'b': down(r, top, m), 'c': down(r, m, bot)}
-    return [[(px + (y + h - py) * skew, py) for px, py in all_[s]] for s in segs]
+# On a field of 1024 x 1024, as in app/splash.cpp
+X, Y = 300, 724                                    # the middle of the button
+ARCS = ((290, 0), (450, 1), (610, 2))              # radius; the last one is a segment that is not lit
+WIDTH, RING, CAP = 86, 168, 128
+MIDDLE, REACH = (500, 530), 490                    # the smallest circle around it all
+SMALL_MIDDLE, SMALL = (462, 562), 661              # without the last arc: the middle, and how large the square is
 
-def digits(x, y, h, on=True):
-    w, t = h * .58, h * .165
-    out = []
-    for i, d in enumerate('32'):
-        segs = ON[d] if on else [s for s in ON['8'] if s not in ON[d]]
-        out += digit(x + i * h * .78, y, w, h, t, segs)
-    return out
-def digits_width(h): return h * (.78 + .58 + .07)
+def arc(r, a0, a1):
+    """A piece of ring, as a polygon."""
+    pts = [math.radians(a0 + (a1 - a0) * i / 40) for i in range(41)]
+    return [(X + (r + WIDTH / 2) * math.cos(a), Y + (r + WIDTH / 2) * math.sin(a)) for a in pts] + [(X + (r - WIDTH / 2) * math.cos(a), Y + (r - WIDTH / 2) * math.sin(a)) for a in reversed(pts)]
 
-def mark(buttons=True):
-    """The device: (kind, geometry, colour) on a 108 x 108 field, without the red case behind it."""
-    h = MARK_H; x = 54 - digits_width(h) / 2; y = 49 - h / 2 if buttons else 54 - h / 2
-    o = 0 if buttons else 5
-    s = [('round', (18, 25 + o, 90, 73 + o, 7), INK), ('round', (22, 29 + o, 86, 69 + o, 3.5), GLASS)]
-    s += [('poly', p, GHOST) for p in digits(x, y, h, False)]
-    s += [('poly', [(a + .9, b + 1.1) for a, b in p], SHADE) for p in digits(x, y, h)]
-    s += [('poly', p, INK) for p in digits(x, y, h)]
-    if buttons:
-        for cx in (29, 79): s += [('circle', (cx, 85, 6.2), INK), ('circle', (cx, 85, 4.9), GLASS)]
-    return s
+def arcs(which): return [('arc', (r, a + 2.5, a + 41.5), None) for r, i in ARCS if i in which for a in (-90, -44)]
+
+def mark(ink=INK, ghost=GHOST):
+    """(kind, geometry, colour); without `ghost` the arc that is not lit is left out."""
+    s = [(k, g, ink) for k, g, _ in arcs((0, 1))] + ([(k, g, ghost) for k, g, _ in arcs((2,))] if ghost else [])
+    return s + [('circle', (X, Y, RING), ink), ('circle', (X, Y, CAP), RED), ('circle', (X - 34, Y - 38, 38), SHINE)]
 
 def paint(im, shapes, k, ox=0, oy=0):
     d = ImageDraw.Draw(im)
     for kind, g, c in shapes:
-        if kind == 'round': d.rounded_rectangle([ox + g[0] * k, oy + g[1] * k, ox + g[2] * k, oy + g[3] * k], g[4] * k, fill=c)
-        elif kind == 'circle': d.ellipse([ox + (g[0] - g[2]) * k, oy + (g[1] - g[2]) * k, ox + (g[0] + g[2]) * k, oy + (g[1] + g[2]) * k], fill=c)
-        else: d.polygon([(ox + x * k, oy + y * k) for x, y in g], fill=c)
+        if kind == 'circle': d.ellipse([ox + (g[0] - g[2]) * k, oy + (g[1] - g[2]) * k, ox + (g[0] + g[2]) * k, oy + (g[1] + g[2]) * k], fill=c)
+        else: d.polygon([(ox + x * k, oy + y * k) for x, y in arc(*g)], fill=c)
 
-def svg(shapes, k=1, ox=0, oy=0):
-    f = lambda v: ('%.2f' % v).rstrip('0').rstrip('.')
-    out = []
+num = lambda v: ('%.2f' % v).rstrip('0').rstrip('.')
+
+def path(kind, g, k, ox, oy):
+    """An SVG path, which Android's vectors read too."""
+    P = lambda x, y: f'{num(ox + x * k)},{num(oy + y * k)}'
+    if kind == 'circle': r = num(g[2] * k); return f'M{P(g[0] - g[2], g[1])}a{r},{r} 0 1 0 {num(2 * g[2] * k)},0a{r},{r} 0 1 0 -{num(2 * g[2] * k)},0z'
+    r, a0, a1 = g; p = arc(r, a0, a1); n = len(p) // 2; R, S = num((r + WIDTH / 2) * k), num((r - WIDTH / 2) * k)
+    return f'M{P(*p[0])}A{R},{R} 0 0 1 {P(*p[n - 1])}L{P(*p[n])}A{S},{S} 0 0 0 {P(*p[-1])}z'
+
+def svg(shapes, k=1, ox=0, oy=0): return '\n  '.join(f'<path d="{path(kind, g, k, ox, oy)}" fill="{c}"/>' for kind, g, c in shapes)
+
+def vector(shapes):
+    """For Android, which cuts the picture as each device likes: only a circle of 66 of the 108 units is always there."""
+    k = 33 / REACH
+    out = ''
     for kind, g, c in shapes:
-        if kind == 'round': out.append(f'<rect x="{f(ox + g[0]*k)}" y="{f(oy + g[1]*k)}" width="{f((g[2]-g[0])*k)}" height="{f((g[3]-g[1])*k)}" rx="{f(g[4]*k)}" fill="{c}"/>')
-        elif kind == 'circle': out.append(f'<circle cx="{f(ox + g[0]*k)}" cy="{f(oy + g[1]*k)}" r="{f(g[2]*k)}" fill="{c}"/>')
-        else: out.append('<path d="M' + 'L'.join(f'{f(ox + x*k)} {f(oy + y*k)}' for x, y in g) + f'Z" fill="{c}"/>')
-    return '\n  '.join(out)
-
-def android(shapes, scale):
-    """The same as an Android vector, shrunk around the middle so that round masks do not cut it."""
-    f = lambda v: ('%.2f' % v).rstrip('0').rstrip('.')
-    P = lambda x, y: f'{f(54 + (x - 54) * scale)},{f(54 + (y - 54) * scale)}'
-    out = []
-    for kind, g, c in shapes:
-        if kind == 'poly': d = 'M' + 'L'.join(P(*p) for p in g) + 'z'
-        elif kind == 'circle': r = f(g[2] * scale); d = f'M{P(g[0]-g[2], g[1])}a{r},{r} 0 1 0 {f(2*g[2]*scale)},0a{r},{r} 0 1 0 -{f(2*g[2]*scale)},0z'
-        else:
-            x0, y0, x1, y1, r = g; R = f(r * scale); a = f'A{R},{R} 0 0 1 '
-            d = f'M{P(x0+r,y0)}L{P(x1-r,y0)}{a}{P(x1,y0+r)}L{P(x1,y1-r)}{a}{P(x1-r,y1)}L{P(x0+r,y1)}{a}{P(x0,y1-r)}L{P(x0,y0+r)}{a}{P(x0+r,y0)}z'
-        out.append(f'    <path android:fillColor="{c}" android:pathData="{d}"/>')
-    return '\n'.join(out)
-
-VEC = '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n'
+        alpha = ''
+        if isinstance(c, tuple): c, a = c; alpha = f' android:fillAlpha="{a}"'
+        out += f'    <path android:fillColor="{c}"{alpha} android:pathData="{path(kind, g, k, 54 - MIDDLE[0] * k, 54 - MIDDLE[1] * k)}"/>\n'
+    return '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n' + out + '</vector>\n'
 
 def app_icon(n, inset, radius):
-    """Red case with the mark. `inset`: empty edge, as macOS wants; both as fractions of the size."""
+    """The mark on a piece of LCD. `inset`: empty edge, as macOS wants; both as fractions of the size."""
     S = 4 if n < 512 else 2; N = n * S
     im = Image.new('RGBA', (N, N), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     i = inset * N; w = N - 2 * i
-    d.rounded_rectangle([i, i, N - i, N - i], radius * w, fill=RED)
-    small = n <= 32
-    k = w / (84 if small else 96)                       # tiny icons: larger, without the buttons
-    paint(im, mark(not small), k, N / 2 - 54 * k, N / 2 - (54 if small else 58) * k)
+    if radius: d.rounded_rectangle([i, i, N - i, N - i], radius * w, fill=LCD)
+    else: d.rectangle([0, 0, N, N], fill=LCD)
+    if n <= 48: k = w * .80 / SMALL; paint(im, mark(ghost=None), k, N / 2 - SMALL_MIDDLE[0] * k, N / 2 - SMALL_MIDDLE[1] * k) # the faint arc would only blur
+    else: k = w / 1024; paint(im, mark(), k, i, i)
     return im.resize((n, n), Image.LANCZOS)
 
-def write(path, text):
-    path = os.path.join(ROOT, path); os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, 'w').write(text)
+def write(path_, text):
+    path_ = os.path.join(ROOT, path_); os.makedirs(os.path.dirname(path_), exist_ok=True)
+    open(path_, 'w').write(text)
 
-# --- icons
-with tempfile.TemporaryDirectory() as t:
-    s = os.path.join(t, 'icon.iconset'); os.mkdir(s)
-    for p in (16, 32, 128, 256, 512):
-        for m in (1, 2): app_icon(p * m, .0977, .2245).save(f'{s}/icon_{p}x{p}{"@2x" if m == 2 else ""}.png')
-    try: subprocess.check_call(['iconutil', '-c', 'icns', s, '-o', os.path.join(A, 'icon.icns')])
-    except FileNotFoundError: print('no iconutil here: icon.icns left as it was')
-app_icon(512, .02, .22).save(os.path.join(A, 'icon.png'), optimize=True)
-sizes = [16, 24, 32, 48, 64, 128, 256]
-ims = [app_icon(n, .02, .2) for n in sizes]
-ims[-1].save(os.path.join(A, 'icon.ico'), sizes=[(n, n) for n in sizes], append_images=ims[:-1])
-case = [('round', (6, 10, 102, 106, 21), RED)]
-write('assets/icon.svg', f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 8 100 100">\n  {svg(case + mark())}\n</svg>\n')
-write('android/app/src/main/res/drawable/icon_front.xml', VEC + android(mark(), .70) + '\n</vector>\n')
-write('android/app/src/main/res/mipmap-anydpi-v26/icon.xml', '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/case_red"/>\n    <foreground android:drawable="@drawable/icon_front"/>\n</adaptive-icon>\n')
+# --- the name, as outlines
+class Font:
+    """Just enough of a TrueType file for plain letters."""
+    def __init__(self, name):
+        d = self.d = open(name, 'rb').read()
+        self.t = {d[12 + 16 * i:16 + 16 * i].decode(): struct.unpack('>I', d[20 + 16 * i:24 + 16 * i])[0] for i in range(struct.unpack('>H', d[4:6])[0])}
+        self.long = self.u('h', self.t['head'] + 50); self.wide = self.u('H', self.t['hhea'] + 34); self.cap = self.u('h', self.t['OS/2'] + 88)
+        c = self.t['cmap']
+        self.map = next(c + self.u('I', c + 8 + 8 * i) for i in range(self.u('H', c + 2)) if self.u('H', c + self.u('I', c + 8 + 8 * i)) == 4)
+    def u(self, f, at, n=1): r = struct.unpack_from('>%d%s' % (n, f), self.d, at); return r[0] if n == 1 else r
+    def glyph(self, ch):
+        m, c = self.map, ord(ch); n = self.u('H', m + 6) // 2
+        end, start, delta, off = (self.u('H', m + 14 + k * 2 * n + (2 if k else 0), n) for k in range(4))
+        i = next(i for i in range(n) if end[i] >= c)
+        if not off[i]: return (c + delta[i]) & 0xffff
+        g = self.u('H', m + 16 + 6 * n + 2 * i + off[i] + 2 * (c - start[i])); return (g + delta[i]) & 0xffff
+    def advance(self, g): return self.u('H', self.t['hmtx'] + 4 * min(g, self.wide - 1))
+    def outline(self, g, k, x, y):
+        l = self.t['loca']; a = self.t['glyf'] + (self.u('I', l + 4 * g) if self.long else 2 * self.u('H', l + 2 * g))
+        n = self.u('h', a); assert n > 0, 'made of other letters'
+        ends = [self.u('H', a + 10 + 2 * i) for i in range(n)]; p = a + 10 + 2 * n; p += 2 + self.u('H', p); flags = []
+        while len(flags) <= ends[-1]:
+            f = self.d[p]; p += 1; r = 1
+            if f & 8: r += self.d[p]; p += 1
+            flags += [f] * r
+        def along(short, same):
+            nonlocal p
+            v, out = 0, []
+            for f in flags:
+                if f & short: v += self.d[p] if f & same else -self.d[p]; p += 1
+                elif not f & same: v += self.u('h', p); p += 2
+                out.append(v)
+            return out
+        xs = along(2, 16); ys = along(4, 32); s = ''; first = 0
+        P = lambda q: f'{num(x + q[0] * k)},{num(y - q[1] * k)}'
+        for e in ends:
+            c = [(xs[i], ys[i], flags[i] & 1) for i in range(first, e + 1)]; first = e + 1; full = []
+            for i, q in enumerate(c): # between two points off the curve lies one on it
+                b = c[i - 1]
+                if not q[2] and not b[2]: full.append(((q[0] + b[0]) / 2, (q[1] + b[1]) / 2, 1))
+                full.append(q)
+            i = next(i for i, q in enumerate(full) if q[2]); full = full[i:] + full[:i] + [full[i]]
+            s += 'M' + P(full[0]); i = 1
+            while i < len(full):
+                if full[i][2]: s += 'L' + P(full[i]); i += 1
+                else: s += 'Q' + P(full[i]) + ' ' + P(full[i + 1]); i += 2
+            s += 'z'
+        return s
 
-# --- logo: the icon, "Crystal" and the LCD digits
 def logo(dark):
-    ink, ghost = ('#E4E9DC', '#3E4439') if dark else (INK, '#D9DCD3')
-    font = TTFont(FONT); gs = font.getGlyphSet(); cm = font.getBestCmap(); cap = font['OS/2'].sCapHeight
-    H = 40; k = H / cap; x = 118; base = 58 + H / 2; paths = []
-    for ch in 'Crystal':
-        g = cm[ord(ch)]; pen = SVGPathPen(gs); gs[g].draw(TransformPen(pen, (k, 0, 0, -k, x, base)))
-        paths.append(f'<path d="{pen.getCommands()}" fill="{ink}"/>'); x += font['hmtx'][g][0] * k
-    x += 7
-    num = [('poly', p, ghost) for p in digits(x, base - H, H, False)] + [('poly', p, ink) for p in digits(x, base - H, H)]
-    w = x + digits_width(H) + 4
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 8 {w:.0f} 100" width="{w*3:.0f}" height="300" role="img" aria-label="Crystal32">\n  {svg(case + mark())}\n  ' + '\n  '.join(paths) + '\n  ' + svg(num) + '\n</svg>\n'
-write('assets/logo.svg', logo(False)); write('assets/logo-dark.svg', logo(True))
+    f = Font(os.path.join(A, 'Barlow-SemiBold.ttf')); H = 40; k = H / f.cap; x = 124 if not dark else 104; base = 50 + H / 2; text = ''
+    for a, b in zip('Beep & Watch', 'eep & Watch '):
+        if a != ' ': text += f.outline(f.glyph(a), k, x, base)
+        x += (f.advance(f.glyph(a)) - (30 if a + b == 'Wa' else 0)) * k
+    if dark: m = .0977; case = svg(mark(PALE, DIM), m, 50 - MIDDLE[0] * m - 2, 50 - MIDDLE[1] * m)
+    else: case = f'<rect width="100" height="100" rx="22" fill="{LCD}"/>\n  ' + svg(mark(), 100 / 1024)
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {x + 2:.0f} 100" width="{(x + 2) * 3:.0f}" height="300" role="img" aria-label="Beep &amp; Watch">\n  {case}\n  <path d="{text}" fill="{PALE if dark else INK}"/>\n</svg>\n'
 
-# --- splash screen: white digits to be tinted, the lit parts and the others apart
-h = 300
-for name, on in (('splash-on', True), ('splash-off', False)):
-    im = Image.new('L', (int(digits_width(h) + 8) * 4, (h + 8) * 4), 0); d = ImageDraw.Draw(im)
-    for p in digits(4, 4, h, on): d.polygon([(x * 4, y * 4) for x, y in p], fill=255)
-    im = im.resize((im.width // 4, im.height // 4), Image.LANCZOS)
-    Image.merge('LA', (Image.new('L', im.size, 255), im)).save(os.path.join(A, name + '.png'), optimize=True)
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as t:
+        s = os.path.join(t, 'icon.iconset'); os.mkdir(s)
+        for p in (16, 32, 128, 256, 512):
+            for m in (1, 2): app_icon(p * m, .0977, .2245).save(f'{s}/icon_{p}x{p}{"@2x" if m == 2 else ""}.png')
+        try: subprocess.check_call(['iconutil', '-c', 'icns', s, '-o', os.path.join(A, 'icon.icns')])
+        except FileNotFoundError: print('no iconutil here: icon.icns left as it was')
+    app_icon(512, .02, .22).save(os.path.join(A, 'icon.png'), optimize=True)
+    sizes = [16, 24, 32, 48, 64, 128, 256]
+    ims = [app_icon(n, .02, .2) for n in sizes]
+    ims[-1].save(os.path.join(A, 'icon.ico'), sizes=[(n, n) for n in sizes], append_images=ims[:-1])
+    for name, n in (('60x60@2x', 120), ('60x60@3x', 180), ('76x76@2x', 152), ('83.5x83.5@2x', 167)): # iOS rounds the corners itself, and wants no transparency
+        app_icon(n, 0, 0).convert('RGB').save(os.path.join(A, 'ios', f'AppIcon{name}.png'), optimize=True)
+    write('assets/icon.svg', f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">\n  <rect width="1024" height="1024" rx="230" fill="{LCD}"/>\n  {svg(mark())}\n</svg>\n')
+    write('assets/logo.svg', logo(False)); write('assets/logo-dark.svg', logo(True))
+    res = 'android/app/src/main/res/'
+    write(res + 'drawable/icon_front.xml', vector(mark()))
+    # One colour, for icons in the colours of the user's theme
+    plain = [(k, g, '#FFFFFF') for k, g, _ in arcs((0, 1))] + [(k, g, ('#FFFFFF', .35)) for k, g, _ in arcs((2,))] + [('circle', (X, Y, CAP - 8), '#FFFFFF')]
+    ring = path('circle', (X, Y, RING), 33 / REACH, 54 - MIDDLE[0] * 33 / REACH, 54 - MIDDLE[1] * 33 / REACH) + path('circle', (X, Y, CAP + 14), 33 / REACH, 54 - MIDDLE[0] * 33 / REACH, 54 - MIDDLE[1] * 33 / REACH)
+    write(res + 'drawable/icon_plain.xml', vector(plain).replace('</vector>', f'    <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="{ring}"/>\n</vector>'))
+    write(res + 'mipmap-anydpi-v26/icon.xml', '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/icon_back"/>\n    <foreground android:drawable="@drawable/icon_front"/>\n    <monochrome android:drawable="@drawable/icon_plain"/>\n</adaptive-icon>\n')
+    # In the app: the arcs in white, to be coloured. All of them, one by one, and for small sizes the two that are lit
+    for name, which, n, k, ox, oy in (('arc-1', (0,), 512, .5, 0, 0), ('arc-2', (1,), 512, .5, 0, 0), ('arc-3', (2,), 512, .5, 0, 0), ('arcs-small', (0, 1), 96, 96 / SMALL, 48 - SMALL_MIDDLE[0] * 96 / SMALL, 48 - SMALL_MIDDLE[1] * 96 / SMALL)):
+        im = Image.new('L', (n * 4, n * 4), 0); d = ImageDraw.Draw(im)
+        for _, g, _ in arcs(which): d.polygon([((ox + x * k) * 4, (oy + y * k) * 4) for x, y in arc(*g)], fill=255)
+        im = im.resize((n, n), Image.LANCZOS)
+        Image.merge('LA', (Image.new('L', im.size, 255), im)).save(os.path.join(A, name + '.png'), optimize=True)

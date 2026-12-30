@@ -53,7 +53,7 @@ static void fetch(const std::string& url, Sink& sink) {
     c.lpszHostName = host; c.dwHostNameLength = 256;
     c.lpszUrlPath = path; c.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(u.c_str(), 0, 0, &c)) { sink.r.error = "bad address"; return; }
-    Handle s{WinHttpOpen(L"Crystal32", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
+    Handle s{WinHttpOpen(L"BeepWatch", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
     if (!s.h) { sink.r.error = "no network"; return; }
     WinHttpSetTimeouts(s.h, 10000, 10000, 15000, 15000);
     Handle n{WinHttpConnect(s.h, host, c.nPort, 0)};
@@ -97,7 +97,7 @@ static void fetch(const std::string& url, Sink& sink) {
     constexpr int kUrl = 10002, kWriteTo = 10001, kWrite = 20011, kAgent = 10018, kFollow = 52, kMost = 68, kConnect = 78, kSlow = 19, kSlowFor = 20, kNoSignal = 99, kProtocols = 181, kNextProtocols = 182, kStatus = 0x200002;
     constexpr long kHttps = 2, kHttp = 1;
     set(c, kUrl, url.c_str());
-    set(c, kAgent, "Crystal32");
+    set(c, kAgent, "BeepWatch");
     const long how = url.compare(0, 8, "https://") ? kHttp : kHttps; // http only in the tests, see allowed()
     bool safe = set(c, kProtocols, how) == 0;
     safe = set(c, kNextProtocols, how) == 0 && safe;

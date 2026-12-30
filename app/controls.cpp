@@ -51,8 +51,10 @@ std::string slot_name(const gw::GameInfo& g, int slot) {
         {{"gnw_zelda", Action::Down}, "Water of life"}, // where the other three have an arrow
         {{"gnw_rshower", Action::Button1}, "Move L/R"},
         {{"gnw_dkong", Action::Button1}, "Start / Jump"},
+        {{"gnw_boxing", Action::Button1}, "Punch"}, {{"gnw_dkong3", Action::Button1}, "Spray"}, {{"gnw_dkhockey", Action::Button1}, "Hit"},
     };
-    if (const auto p = printed.find({id, Action(slot)}); p != printed.end()) return p->second;
+    if (id == "gnw_boxing" && (slot % 100 == int(Action::Left) || slot % 100 == int(Action::Right))) return (slot % 100 == int(Action::Left)) == (slot / 100 < 2) ? "Return" : "Sway"; // the two boxers face each other
+    if (const auto p = printed.find({id, Action(slot % 100)}); p != printed.end()) return p->second;
     std::string t;
     switch (Action(slot % 100)) {
     case Action::Up: t = "Up"; break;
@@ -90,58 +92,79 @@ std::string pad_name(const gw::GameInfo& g) {
 }
 
 // The standard controls follow the unit itself, so that each thumb does what it did there.
-struct Unit { bool pair, corners, rockers_lr, rockers_ud, hit_left, cards; };
-static Unit unit_of(const gw::GameInfo& g) {
+enum class Kind { Other, Pair, Cross, Corners, Four, Donald, Hit, Cards };
+static Kind kind_of(const gw::GameInfo& g) {
     const std::string id = g.id;
     const auto has = [&](Action a) { for (int i = 0; i < g.input_count; i++) if (g.inputs[i].action == a) return true; return false; };
-    Unit u{};
-    u.pair = has(Action::Left) && !has(Action::Up) && !has(Action::Button1); // one button for each thumb
-    u.corners = has(Action::LUp);
-    u.rockers_lr = id == "gnw_mickdon" || id == "gnw_squish";                // up/down at the left thumb, left/right at the right one
-    u.rockers_ud = id == "gnw_cgrab";                                        // the other way round
-    u.hit_left = id == "gnw_stennis";                                        // hit at the left thumb, up/down at the right one
-    u.cards = id == "gnw_bjack";
-    return u;
+    if (id == "gnw_bjack") return Kind::Cards;
+    if (id == "gnw_stennis") return Kind::Hit;     // hit at the left thumb, up/down at the right one
+    if (id == "gnw_mickdon") return Kind::Donald;  // Mickey at the left thumb, Donald at the right one
+    if (has(Action::LUp)) return Kind::Corners;
+    if (has(Action::Left) && has(Action::Button1)) return Kind::Cross; // or just left and right, and a button
+    if (has(Action::Left) && has(Action::Up)) return Kind::Four;       // two rockers or a cross, nothing else
+    return has(Action::Left) ? Kind::Pair : Kind::Other;               // one button for each thumb
 }
 
-static std::vector<int> standard_pad(const gw::GameInfo& g, int slot) {
-    const Unit u = unit_of(g);
-    const auto stick = [](int axis, bool positive) { return axis_source(axis, positive); };
-    const int up = stick(SDL_GAMEPAD_AXIS_LEFTY, false), down = stick(SDL_GAMEPAD_AXIS_LEFTY, true), left = stick(SDL_GAMEPAD_AXIS_LEFTX, false), right = stick(SDL_GAMEPAD_AXIS_LEFTX, true);
-    const int up2 = stick(SDL_GAMEPAD_AXIS_RIGHTY, false), down2 = stick(SDL_GAMEPAD_AXIS_RIGHTY, true), left2 = stick(SDL_GAMEPAD_AXIS_RIGHTX, false), right2 = stick(SDL_GAMEPAD_AXIS_RIGHTX, true);
-    const int l2 = stick(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true), r2 = stick(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true);
-    const int A = SDL_GAMEPAD_BUTTON_SOUTH, B = SDL_GAMEPAD_BUTTON_EAST, X = SDL_GAMEPAD_BUTTON_WEST, Y = SDL_GAMEPAD_BUTTON_NORTH, L1 = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, R1 = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
-    std::vector<int> v;
-    const auto also = [&](bool when, std::initializer_list<int> more) { if (when) v.insert(v.end(), more); return v; };
-    if (u.cards) switch (Action(slot)) {
-    case Action::LDown: return {A, SDL_GAMEPAD_BUTTON_DPAD_DOWN}; // hit
-    case Action::RDown: return {B, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}; // stand
-    case Action::LUp: return {X, SDL_GAMEPAD_BUTTON_DPAD_LEFT};   // double down
-    case Action::RUp: return {Y, SDL_GAMEPAD_BUTTON_DPAD_UP};     // enter
-    default: break;
+constexpr int kL2 = axis_source(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true), kR2 = axis_source(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true);
+
+// The shoulders, all in one place: L1 is left, R1 is right, the triggers are the action. Always besides other buttons.
+static std::vector<int> shoulders(Kind k, Action a) {
+    constexpr int L1 = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, R1 = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+    switch (k) {
+    case Kind::Pair: return a == Action::Left ? std::vector<int>{L1, kL2} : a == Action::Right ? std::vector<int>{R1, kR2} : std::vector<int>{};
+    case Kind::Hit: return a == Action::Button1 ? std::vector<int>{L1, R1, kL2, kR2} : std::vector<int>{};
+    case Kind::Corners: return a == Action::LUp ? std::vector<int>{L1} : a == Action::LDown ? std::vector<int>{kL2} : a == Action::RUp ? std::vector<int>{R1} : a == Action::RDown ? std::vector<int>{kR2} : std::vector<int>{};
+    case Kind::Cards: return a == Action::LUp ? std::vector<int>{L1} : a == Action::LDown ? std::vector<int>{kL2} : a == Action::RUp ? std::vector<int>{R1} : a == Action::RDown ? std::vector<int>{kR2} : std::vector<int>{}; // double down, hit, enter, stand
+    default: return a == Action::Left ? std::vector<int>{L1} : a == Action::Right ? std::vector<int>{R1} : a == Action::Button1 ? std::vector<int>{kL2, kR2} : std::vector<int>{};
     }
-    switch (slot % 100) {
-    case int(Action::Up): v = {SDL_GAMEPAD_BUTTON_DPAD_UP, up}; also(u.rockers_ud, {Y}); return also(u.rockers_ud || u.hit_left, {up2});
-    case int(Action::Down): v = {SDL_GAMEPAD_BUTTON_DPAD_DOWN, down}; also(u.rockers_ud, {A}); return also(u.rockers_ud || u.hit_left, {down2});
-    case int(Action::Left): v = {SDL_GAMEPAD_BUTTON_DPAD_LEFT}; also(u.pair, {X, L1}); also(u.rockers_lr, {X, left2}); return also(true, {left});
-    case int(Action::Right): v = {SDL_GAMEPAD_BUTTON_DPAD_RIGHT}; also(u.pair, {B, R1, A}); also(u.rockers_lr, {B, right2}); return also(true, {right});
-    case int(Action::LUp): return {SDL_GAMEPAD_BUTTON_DPAD_UP, up};
-    case int(Action::LDown): return {SDL_GAMEPAD_BUTTON_DPAD_DOWN, down};
-    case int(Action::LLeft): return {SDL_GAMEPAD_BUTTON_DPAD_LEFT, left};
-    case int(Action::LRight): return {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, right};
-    case int(Action::RUp): return {Y, up2};
-    case int(Action::RDown): return {A, down2};
-    case int(Action::RLeft): return {X, left2};
-    case int(Action::RRight): return {B, right2};
-    case int(Action::Button1): v = {A, B, X, Y}; return also(u.hit_left, {L1}); // no unit has a second one
-    case int(Action::GameA): return {SDL_GAMEPAD_BUTTON_START};
-    case int(Action::GameB): return {SDL_GAMEPAD_BUTTON_BACK};
-    case int(Action::Time): v = {l2}; return also(!u.pair && !u.hit_left, {L1}); // small controllers have only L1 and R1
-    case int(Action::Alarm): v = {r2}; return also(!u.pair && !u.hit_left, {R1});
+}
+
+// The first of them is the one shown among the names of the buttons.
+static std::vector<int> standard_pad(const gw::GameInfo& g, int slot) {
+    switch (slot) {
     case kSlotMenu: return {SDL_GAMEPAD_BUTTON_LEFT_STICK};
     case kSlotLayout: return {SDL_GAMEPAD_BUTTON_RIGHT_STICK}; // held: swaps the screens
+    case int(Action::GameA): return {SDL_GAMEPAD_BUTTON_START};
+    case int(Action::GameB): return {SDL_GAMEPAD_BUTTON_BACK};
+    default: break; // Time and Alarm are in the game's menu
+    }
+    const Kind k = kind_of(g);
+    const Action a = Action(slot % 100);
+    const auto stick = [](int axis, bool positive) { return axis_source(axis, positive); };
+    constexpr int south = SDL_GAMEPAD_BUTTON_SOUTH, east = SDL_GAMEPAD_BUTTON_EAST, west = SDL_GAMEPAD_BUTTON_WEST, north = SDL_GAMEPAD_BUTTON_NORTH;
+    // the left thumb's and the right thumb's way to point somewhere: 0 up, 1 down, 2 left, 3 right
+    const std::vector<int> left[] = {{SDL_GAMEPAD_BUTTON_DPAD_UP, stick(SDL_GAMEPAD_AXIS_LEFTY, false)}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, stick(SDL_GAMEPAD_AXIS_LEFTY, true)},
+        {SDL_GAMEPAD_BUTTON_DPAD_LEFT, stick(SDL_GAMEPAD_AXIS_LEFTX, false)}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, stick(SDL_GAMEPAD_AXIS_LEFTX, true)}};
+    const int face[] = {north, south, west, east}, right[] = {stick(SDL_GAMEPAD_AXIS_RIGHTY, false), stick(SDL_GAMEPAD_AXIS_RIGHTY, true), stick(SDL_GAMEPAD_AXIS_RIGHTX, false), stick(SDL_GAMEPAD_AXIS_RIGHTX, true)};
+    std::vector<int> v;
+    const auto add = [&](const std::vector<int>& more) { v.insert(v.end(), more.begin(), more.end()); };
+    if (k == Kind::Cards) switch (a) {
+    case Action::LUp: v = {west, SDL_GAMEPAD_BUTTON_DPAD_LEFT}; break;     // double down
+    case Action::LDown: v = {south, SDL_GAMEPAD_BUTTON_DPAD_DOWN}; break;  // hit
+    case Action::RUp: v = {north, SDL_GAMEPAD_BUTTON_DPAD_UP}; break;      // enter
+    case Action::RDown: v = {east, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}; break;  // stand
     default: return {};
     }
+    else switch (a) {
+    case Action::Up: case Action::Down: case Action::Left: case Action::Right: {
+        const int way = int(a) - int(Action::Up);
+        const bool donald = k == Kind::Donald && way > 1;
+        if (!donald) add(left[way]);
+        if (donald || k == Kind::Four) add({face[way], right[way]});
+        if (k == Kind::Hit) add({right[way]});
+        if (k == Kind::Pair) add(way == 2 ? std::vector<int>{west, north} : std::vector<int>{east, south});
+        break;
+    }
+    case Action::LUp: case Action::LDown: case Action::LLeft: case Action::LRight: add(left[int(a) - int(Action::LUp)]); break;
+    case Action::RUp: v = {north, west, right[0]}; break; // the neighbour is closer than the one across
+    case Action::RDown: v = {south, east, right[1]}; break;
+    case Action::RLeft: v = {west, right[2]}; break; // no unit has them
+    case Action::RRight: v = {east, right[3]}; break;
+    case Action::Button1: v = {south, east, west, north}; break; // no unit has a second one
+    default: return {};
+    }
+    add(shoulders(k, a));
+    return v;
 }
 
 // One player: arrows or WASD. Left/right pairs: WASD and the arrows.
@@ -149,11 +172,21 @@ static std::vector<int> standard_pad(const gw::GameInfo& g, int slot) {
 static std::vector<int> standard_keys(const gw::GameInfo& g, int slot) {
     const int player = slot / 100;
     const std::string id = g.id;
-    if (unit_of(g).cards) switch (Action(slot)) { // by name, or by place
-    case Action::LDown: return {SDL_SCANCODE_H, SDL_SCANCODE_LEFT};
+    if (id == "gnw_flagman") switch (Action(slot)) { // by the numbers on its buttons
+    case Action::LUp: return {SDL_SCANCODE_1, SDL_SCANCODE_W};
+    case Action::RUp: return {SDL_SCANCODE_2, SDL_SCANCODE_UP, SDL_SCANCODE_U};
+    case Action::LDown: return {SDL_SCANCODE_3, SDL_SCANCODE_S};
+    case Action::RDown: return {SDL_SCANCODE_4, SDL_SCANCODE_DOWN, SDL_SCANCODE_J};
+    case Action::GameA: return {SDL_SCANCODE_5};
+    case Action::GameB: return {SDL_SCANCODE_6};
+    case Action::Time: return {SDL_SCANCODE_7};
+    default: break;
+    }
+    if (kind_of(g) == Kind::Cards) switch (Action(slot)) { // by name, or as on the D-pad
+    case Action::LDown: return {SDL_SCANCODE_H, SDL_SCANCODE_DOWN};
     case Action::RDown: return {SDL_SCANCODE_S, SDL_SCANCODE_RIGHT};
-    case Action::LUp: return {SDL_SCANCODE_D, SDL_SCANCODE_UP};
-    case Action::RUp: return {SDL_SCANCODE_RETURN, SDL_SCANCODE_SPACE, SDL_SCANCODE_DOWN};
+    case Action::LUp: return {SDL_SCANCODE_D, SDL_SCANCODE_LEFT};
+    case Action::RUp: return {SDL_SCANCODE_RETURN, SDL_SCANCODE_SPACE, SDL_SCANCODE_UP};
     default: break;
     }
     const auto keys = [&](int arrow, int letter) { return player == 0 ? std::vector<int>{arrow, letter} : std::vector<int>{player == 1 ? letter : arrow}; };
@@ -164,16 +197,17 @@ static std::vector<int> standard_keys(const gw::GameInfo& g, int slot) {
     case int(Action::Right): return keys(SDL_SCANCODE_RIGHT, SDL_SCANCODE_D);
     case int(Action::Button1): {
         auto v = keys(player ? SDL_SCANCODE_RETURN : SDL_SCANCODE_SPACE, player ? SDL_SCANCODE_SPACE : SDL_SCANCODE_RETURN);
+        if (player == 2) v.push_back(SDL_SCANCODE_SLASH); // within reach of the thumb beside the arrows
         if (id == "gnw_mbaway" || id == "gnw_ssparky") v.insert(v.end(), {SDL_SCANCODE_UP, SDL_SCANCODE_W}); // "up/down", and a shot upwards
         if (id == "gnw_mbaway") v.insert(v.end(), {SDL_SCANCODE_DOWN, SDL_SCANCODE_S});
         return v;
     }
-    case int(Action::LUp): return {SDL_SCANCODE_W};
-    case int(Action::LDown): return {SDL_SCANCODE_S};
+    case int(Action::LUp): return {SDL_SCANCODE_W, SDL_SCANCODE_KP_7};
+    case int(Action::LDown): return {SDL_SCANCODE_S, SDL_SCANCODE_KP_1};
     case int(Action::LLeft): return {SDL_SCANCODE_A};
     case int(Action::LRight): return {SDL_SCANCODE_D};
-    case int(Action::RUp): return {SDL_SCANCODE_UP};
-    case int(Action::RDown): return {SDL_SCANCODE_DOWN};
+    case int(Action::RUp): return {SDL_SCANCODE_UP, SDL_SCANCODE_U, SDL_SCANCODE_KP_9};
+    case int(Action::RDown): return {SDL_SCANCODE_DOWN, SDL_SCANCODE_J, SDL_SCANCODE_KP_3};
     case int(Action::RLeft): return {SDL_SCANCODE_LEFT};
     case int(Action::RRight): return {SDL_SCANCODE_RIGHT};
     case int(Action::GameA): return {SDL_SCANCODE_1};
@@ -182,7 +216,7 @@ static std::vector<int> standard_keys(const gw::GameInfo& g, int slot) {
     case int(Action::Alarm): return {SDL_SCANCODE_4};
     case int(Action::Acl): return {SDL_SCANCODE_BACKSPACE};
     case kSlotMenu: return {SDL_SCANCODE_O}; // and Escape, always
-    case kSlotLayout: return {SDL_SCANCODE_F};
+    case kSlotLayout: return {SDL_SCANCODE_L};
     case kSlotSwap: return {SDL_SCANCODE_TAB};
     default: return {};
     }
@@ -364,6 +398,14 @@ std::string source_name(Device d, int source, SDL_Gamepad* pad) {
     case axis_source(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true): return "R2";
     default: return "Button " + std::to_string(source + 1);
     }
+}
+
+void map_triggers(SDL_Gamepad* pad) {
+    char* now = SDL_GetGamepadMapping(pad);
+    const std::string m = now ? now : "";
+    SDL_free(now);
+    if (!m.empty() && m.find("trigger:") == std::string::npos)
+        SDL_SetGamepadMapping(SDL_GetGamepadID(pad), (m + (m.back() == ',' ? "" : ",") + "lefttrigger:b15,righttrigger:b16,").c_str());
 }
 
 void map_unknown(SDL_JoystickID id) {

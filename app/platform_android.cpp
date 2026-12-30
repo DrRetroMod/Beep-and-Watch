@@ -1,6 +1,7 @@
 #ifdef __ANDROID__
 #include "platform_android.h"
 #include "app.h"
+#include "launch.h"
 #include "second.h"
 #include <cstdio>
 #include <fstream>
@@ -58,6 +59,21 @@ void android_pick_folder(bool artwork) {
     e->CallStaticVoidMethod(g_cls, e->GetStaticMethodID(g_cls, "pickFolder", "(Z)V"), jboolean(artwork));
     failed(e);
 }
+void android_leave() {
+    JNIEnv* e = env();
+    e->CallStaticVoidMethod(g_cls, e->GetStaticMethodID(g_cls, "leave", "()V"));
+    failed(e);
+}
+std::string android_name(const std::string& uri) {
+    JNIEnv* e = env();
+    jstring u = e->NewStringUTF(uri.c_str());
+    auto n = static_cast<jstring>(e->CallStaticObjectMethod(g_cls, e->GetStaticMethodID(g_cls, "nameOf", "(Ljava/lang/String;)Ljava/lang/String;"), u));
+    e->DeleteLocalRef(u);
+    if (failed(e)) return "";
+    const std::string r = str(e, n);
+    if (n) e->DeleteLocalRef(n);
+    return r;
+}
 void android_pick_art() {
     JNIEnv* e = env();
     e->CallStaticVoidMethod(g_cls, e->GetStaticMethodID(g_cls, "pickArt", "()V"));
@@ -97,24 +113,25 @@ update::Reply android_get(const std::string& url, const std::string& file, int64
 } // namespace ui
 
 extern "C" {
-JNIEXPORT jboolean JNICALL Java_app_crystal32_GwActivity_nativeProgress(JNIEnv*, jclass, jlong got) { return !ui::g_progress || (*ui::g_progress)(got); }
-JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeInstallFailed(JNIEnv* e, jclass, jstring why) {
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeGame(JNIEnv* e, jclass, jstring what) { ui::launch::request(ui::str(e, what)); }
+JNIEXPORT jboolean JNICALL Java_app_beepwatch_GameActivity_nativeProgress(JNIEnv*, jclass, jlong got) { return !ui::g_progress || (*ui::g_progress)(got); }
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeInstallFailed(JNIEnv* e, jclass, jstring why) {
     const std::string w = ui::str(e, why);
     std::lock_guard<std::mutex> l(ui::g_m);
     if (auto* a = ui::g_app) a->finish([a, w] { a->open_panel({"The update was not installed", {w}, {{"Close", [] {}}}, 0}); });
 }
-JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeInit(JNIEnv* e, jclass c) { if (!ui::g_cls) ui::g_cls = static_cast<jclass>(e->NewGlobalRef(c)); }
-JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeSecond(JNIEnv* e, jclass, jobject surface, jfloat density) { ui::second_surface(e, surface, density); }
-JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeSizes(JNIEnv* e, jclass, jint w0, jint h0, jfloat x0, jfloat y0, jfloat s0, jint w1, jint h1, jfloat x1, jfloat y1, jfloat s1, jstring model) {
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeInit(JNIEnv* e, jclass c) { if (!ui::g_cls) ui::g_cls = static_cast<jclass>(e->NewGlobalRef(c)); }
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeSecond(JNIEnv* e, jclass, jobject surface, jfloat density) { ui::second_surface(e, surface, density); }
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeSizes(JNIEnv* e, jclass, jint w0, jint h0, jfloat x0, jfloat y0, jfloat s0, jint w1, jint h1, jfloat x1, jfloat y1, jfloat s1, jstring model) {
     ui::second_sizes({w0, h0, x0, y0, s0}, {w1, h1, x1, y1, s1}, ui::str(e, model));
 }
-JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeTouch(JNIEnv*, jclass, jint phase, jint id, jfloat x, jfloat y) { ui::second_fake_touch({phase, id, x, y}); }
-JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeFolder(JNIEnv* e, jclass, jstring uri) {
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeTouch(JNIEnv*, jclass, jint phase, jint id, jfloat x, jfloat y) { ui::second_fake_touch({phase, id, x, y}); }
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeFolder(JNIEnv* e, jclass, jstring uri) {
     const std::string u = ui::str(e, uri);
     std::lock_guard<std::mutex> l(ui::g_m);
     if (auto* a = ui::g_app) a->finish([a, u] { a->add_folder(u); });
 }
-JNIEXPORT void JNICALL Java_app_crystal32_GwActivity_nativeArt(JNIEnv* e, jclass, jobjectArray list) {
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeArt(JNIEnv* e, jclass, jobjectArray list) {
     const auto s = ui::strings(e, list);
     std::vector<ui::Source> chosen;
     for (size_t i = 0; i + 1 < s.size(); i += 2) chosen.push_back({s[i], s[i + 1]});

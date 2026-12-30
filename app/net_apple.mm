@@ -50,7 +50,7 @@ Reply get(const std::string& url, const std::string& file, int64_t limit, const 
         NSURLSessionConfiguration* c = NSURLSessionConfiguration.ephemeralSessionConfiguration; // no cookies or cache kept
         c.HTTPShouldSetCookies = NO;
         c.timeoutIntervalForRequest = 15;
-        c.HTTPAdditionalHeaders = @{@"User-Agent": @"Crystal32", @"Accept-Language": @"en", @"Accept": @"*/*"};
+        c.HTTPAdditionalHeaders = @{@"User-Agent": @"BeepWatch", @"Accept-Language": @"en", @"Accept": @"*/*"};
         NSOperationQueue* q = [NSOperationQueue new];
         q.maxConcurrentOperationCount = 1;
         NSURLSession* s = [NSURLSession sessionWithConfiguration:c delegate:f delegateQueue:q];

@@ -8,13 +8,22 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application android:label="@string/app_name" android:icon="@mipmap/icon" android:theme="@style/AppTheme"
         android:allowBackup="true" android:appCategory="game" android:hardwareAccelerated="true" android:enableOnBackInvokedCallback="false">
-        <activity android:name=".GwActivity" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true"
-            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density">
+        <!-- The way in. Other apps start this by name, so neither the name nor the package may ever change: docs/LAUNCHING.md -->
+        <activity android:name=".GwActivity" android:exported="true" android:taskAffinity="app.beepwatch.start" android:excludeFromRecents="true"
+            android:noHistory="true" android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="beepwatch" android:host="play" />
+            </intent-filter>
         </activity>
-        <receiver android:name=".GwActivity$InstallResult" android:exported="false" />
+        <activity android:name=".GameActivity" android:exported="false" android:launchMode="singleInstance" android:alwaysRetainTaskState="true"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density" />
+        <receiver android:name=".GameActivity$InstallResult" android:exported="false" />
     </application>
 </manifest>

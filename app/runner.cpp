@@ -1,10 +1,10 @@
 #include "runner.h"
-#include "clock.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <ctime>
+#include <utility>
 
 namespace ui {
 namespace {
@@ -12,8 +12,20 @@ constexpr int kRate = gw::Machine::kTickRate;
 constexpr double kAway = 3;           // a longer gap than this means the device slept or the app was in the background
 }
 
-Runner::Runner(std::unique_ptr<gw::Machine> m, std::vector<uint8_t> st, bool timing, std::FILE* tap)
-    : machine_(std::move(m)), timing_(timing), tap_(tap) {
+std::atomic<long long> Runner::shift{0};
+
+long long Runner::local_time() {
+#ifndef _WIN32
+    tzset(); // the device may have travelled
+#endif
+    SDL_Time t = 0;
+    SDL_DateTime d;
+    if (!SDL_GetCurrentTime(&t) || !SDL_TimeToDateTime(t, &d, true)) return std::time(nullptr) + shift;
+    return t / SDL_NS_PER_SECOND + d.utc_offset + shift;
+}
+
+Runner::Runner(std::unique_ptr<gw::Machine> m, std::vector<uint8_t> st, bool timing, std::FILE* tap, std::unique_ptr<gw::Machine> twin, bool follow)
+    : machine_(std::move(m)), follow_(follow && twin), twin_(std::move(twin)), timing_(timing), tap_(tap) {
     queue_.resize(size_t(machine_->info().input_count));
     next_.resize(queue_.size());
     long long saved = 0;
@@ -21,10 +33,14 @@ Runner::Runner(std::unique_ptr<gw::Machine> m, std::vector<uint8_t> st, bool tim
         std::memcpy(&saved, &st[4], 8);
         st.erase(st.begin(), st.begin() + 12);
     }
-    if (!st.empty() && !machine_->restore(st)) { machine_->power_on(); saved = 0; }
+    const bool kept = !st.empty() && machine_->restore(st);
+    if (!st.empty() && !kept) { machine_->power_on(); saved = 0; }
+    since_ = machine_->ticks();
     // The clock kept time while the game was closed. Whole minutes only; the rest is owed.
     wall_ = std::time(nullptr);
-    if (saved && wall_ > saved) debt_ = std::max(0, advance_clock(*machine_, wall_ - saved));
+    if (follow_ && kept) put_right();
+    else if (follow_) { waiting_ = true; zone_ = local_time() - wall_; }
+    else if (saved && wall_ > saved) debt_ = std::max(0, advance_clock(*machine_, wall_ - saved));
     // never come back with a button stuck down
     for (size_t i = 0; i < queue_.size(); i++) machine_->set_input(int(i), false);
 
@@ -43,12 +59,14 @@ Runner::~Runner() {
     { std::lock_guard<std::mutex> l(m_); quit_ = true; }
     wake_.notify_all();
     thread_.join();
+    stop_ = true;
+    if (job_.joinable()) job_.join();
     if (audio_) SDL_DestroyAudioStream(audio_);
 }
 
 void Runner::set_input(int input, bool down) {
     std::lock_guard<std::mutex> l(m_);
-    if (input >= 0 && size_t(input) < queue_.size()) queue_[size_t(input)].push_back(down);
+    if (input >= 0 && size_t(input) < queue_.size() && !returning_) queue_[size_t(input)].push_back(down);
 }
 
 void Runner::release_all() {
@@ -58,6 +76,117 @@ void Runner::release_all() {
         const auto& in = machine_->info().inputs[i];
         if (machine_->pressed(in.port, in.mask)) machine_->set_input(int(i), false);
     }
+}
+
+void Runner::reset() {
+    std::lock_guard<std::mutex> l(m_);
+    if (returning_) { returning_ = false; stop_ = true; }
+    for (size_t i = 0; i < queue_.size(); i++) { queue_[i].clear(); next_[i] = 0; machine_->set_input(int(i), false); }
+    machine_->power_on();
+    wall_ = std::time(nullptr);
+    debt_ = 0;
+    waiting_ = true;
+    check_ = by_hand_ = false;
+    laid_ = -1;
+    since_ = pressed_at_ = 0;
+    presses_++;
+}
+
+void Runner::to_start() {
+    std::lock_guard<std::mutex> l(m_);
+    if (!twin_ || returning_) return;
+    for (size_t i = 0; i < queue_.size(); i++) queue_[i].clear();
+    returning_ = true;
+    arrived_ = 0;
+}
+
+int Runner::arrived() {
+    std::lock_guard<std::mutex> l(m_);
+    return std::exchange(arrived_, 0);
+}
+
+// The other machine plays what is left of the round, silently and much faster
+void Runner::begin_return() {
+    done_ = stop_ = false;
+    return_job_ = true;
+    work_ = {{}, machine_->save(), 0, presses_, 0};
+    job_ = std::thread([this, set = follow_ && !by_hand_] {
+        const bool ok = twin_->restore(work_.state) && show_time(*twin_, [this] { return stop_.load(); });
+        if (ok && set) set_clock(*twin_, int(local_time() % 86400));
+        if (ok) work_.state = twin_->save(); else work_.state.clear();
+        done_ = true;
+    });
+}
+
+void Runner::end_return() {
+    job_.join();
+    returning_ = return_job_ = false;
+    arrived_ = !work_.state.empty() && machine_->restore(work_.state) ? 1 : -1;
+    for (size_t i = 0; i < queue_.size(); i++) { queue_[i].clear(); next_[i] = 0; machine_->set_input(int(i), false); }
+    if (arrived_ < 0) return;
+    waiting_ = check_ = false;
+    since_ = pressed_at_ = machine_->ticks();
+    presses_++;
+}
+
+void Runner::put_right() {
+    const long long local = local_time();
+    zone_ = local - std::time(nullptr);
+    const auto fix = set_clock(*machine_, int(local % 86400));
+    waiting_ = fix.what == ClockFix::Stands;
+    laid_ = -1;
+    check_ = false;
+    debt_ = 0;
+    presses_++; // whatever is being worked out is of no use now
+}
+
+void Runner::begin_job() {
+    check_ = false;
+    done_ = false;
+    work_ = {{}, machine_->save(), machine_->ticks(), presses_, clock_minutes(*machine_)};
+    job_ = std::thread([this, second = int(local_time() % 86400)] {
+        if (twin_->restore(work_.state)) { work_.fix = set_clock(*twin_, second); work_.state = twin_->save(); }
+        done_ = true;
+    });
+}
+
+void Runner::end_job() {
+    job_.join();
+    if (return_job_) { return_job_ = false; return; } // a reset came first
+    auto& m = *machine_;
+    const auto fix = work_.fix;
+    if (fix.what == ClockFix::None || fix.what == ClockFix::Stands) return;
+    if (work_.presses != presses_) { if (!by_hand_ && laid_ != -1) check_ = true; return; } // something else has happened meanwhile
+    waiting_ = false;
+    if (fix.what == ClockFix::Hidden) put_clock(m, (clock_minutes(m) + fix.minute - work_.minute + 2880) % 1440);
+    if (fix.what == ClockFix::Shown) {
+        const int gone = int(m.ticks() - work_.ticks);
+        if (m.restore(work_.state)) m.run(gone);
+    }
+}
+
+void Runner::tend_clock() {
+    if (job_.joinable() && done_) end_job();
+    if (!follow_ || job_.joinable()) return;
+    auto& m = *machine_;
+    const bool lay = waiting_ && laid_ < 0 && m.ticks() > since_ + kRate / 4; // the chip has cleared its memory by then
+    if (tended_ == wall_ && !lay) return; // otherwise once a second is enough
+    tended_ = wall_;
+    const long long local = local_time(), zone = local - std::time(nullptr);
+    if (std::abs(zone - zone_) > 1) { zone_ = zone; if (!by_hand_) { put_right(); return; } }
+    if (by_hand_) return;
+    const bool calm = m.ticks() > pressed_at_ + kRate;
+    if (waiting_ && (lay || laid_ >= 0)) {
+        const int now = clock_minutes(m), minute = int(local % 86400 / 60);
+        if (laid_ >= 0 && now != laid_) { // it moved: by a button, or because it runs
+            if (!calm) { by_hand_ = true; return; }
+            check_ = true;
+        } else if (!check_ && now >= 0) {
+            lay_clock(m, minute);
+            laid_ = clock_minutes(m);
+        }
+    }
+    if (check_ && calm) begin_job();
 }
 
 void Runner::pause(bool on) {
@@ -106,6 +235,11 @@ void Runner::advance(int ticks) {
             if (m.ticks() >= next_[i]) {
                 const bool down = q.front();
                 m.set_input(int(i), down);
+                const auto act = m.info().inputs[i].action;
+                pressed_at_ = m.ticks();
+                presses_++;
+                if (act == gw::Action::Acl) { waiting_ = true; by_hand_ = check_ = false; laid_ = -1; since_ = m.ticks(); }
+                else if (!down && act >= gw::Action::GameA && act <= gw::Action::Alarm && (waiting_ || act == gw::Action::Time)) check_ = true;
                 if (recording_) changes_.push_back({int(i), down, m.ticks()});
                 q.pop_front();
                 next_[i] = m.ticks() + uint64_t(down ? min_press(m.info().inputs[i].action) : kMinRelease);
@@ -153,6 +287,18 @@ void Runner::loop() {
     auto settled = last;
     std::unique_lock<std::mutex> l(m_);
     while (!quit_) {
+        if (returning_) {
+            if (job_.joinable() && done_) { if (return_job_) end_return(); else end_job(); }
+            else if (!job_.joinable()) begin_return();
+            if (audio_) SDL_PauseAudioStreamDevice(audio_);
+            wake_.wait_for(l, std::chrono::milliseconds(4), [&] { return quit_; });
+            const auto now = Clock::now();
+            if (!follow_ || by_hand_) debt_ += std::chrono::duration<double>(now - last).count(); // its clock stood still
+            last = now;
+            wall_ = std::time(nullptr);
+            gap = true;
+            continue;
+        }
         if (paused_) {
             if (audio_) SDL_PauseAudioStreamDevice(audio_); // keeps what is queued, and saves power
             wake_.wait(l, [&] { return !paused_ || quit_; });
@@ -165,7 +311,8 @@ void Runner::loop() {
         last = now;
         const long long wall = std::time(nullptr);
         if (double(wall - wall_) > kAway) { // slept, or was in the background: only the clock moves on
-            debt_ = std::max(0, advance_clock(*machine_, wall - wall_ + (long long)debt_));
+            if (follow_ && !by_hand_) put_right();
+            else debt_ = std::max(0, advance_clock(*machine_, wall - wall_ + (long long)debt_));
             wall_ = wall;
             const auto done = Clock::now(); // catching up takes a moment, which the clock is owed too
             debt_ += std::chrono::duration<double>(done - last).count();
@@ -202,6 +349,7 @@ void Runner::loop() {
         owed_ -= n;
         levels_.clear();
         advance(n);
+        tend_clock();
         l.unlock();
         if (audio_) { sound(queued, now < settled); if (timing_) report(queued, dt); }
         l.lock();

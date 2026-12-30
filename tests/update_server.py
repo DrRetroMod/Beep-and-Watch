@@ -22,11 +22,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         page = base + "/" + case + "/releases/"
 
         def release(tag, **asset):
-            a = {"name": "Crystal32.apk", "size": len(APK), "digest": "sha256:" + GOOD, "browser_download_url": page + "download/" + tag + "/Crystal32.apk"}
+            a = {"name": "BeepWatch.apk", "size": len(APK), "digest": "sha256:" + GOOD, "browser_download_url": page + "download/" + tag + "/BeepWatch.apk"}
             a.update(asset)
-            return {"tag_name": tag, "draft": False, "prerelease": True, "body": "caf\u00e9 \"quoted\"\n", "assets": [{"name": "Crystal32.ipa", "size": 5, "digest": None}, a]}
+            return {"tag_name": tag, "draft": False, "prerelease": True, "body": "caf\u00e9 \"quoted\"\n", "assets": [{"name": "BeepWatch.ipa", "size": 5, "digest": None}, a]}
 
         mine = release("v0.0.2-alpha")
+        if case in ("renamed301", "renamed307") and rest == "list":  # GitHub sends on to a number, for a repository that got another name
+            self.send_response(int(case[-3:]))
+            self.send_header("Location", base + "/" + case + "/repositories/1/releases?per_page=30")
+            return self.end_headers()
+        if case.startswith("renamed") and rest.startswith("repositories/"):
+            page = base + "/newname/releases/"
+            return self.answer(200, json.dumps([release("v0.0.3"), mine]).encode())
         old = release("v0.0.1-alpha")
         lists = {
             "newer": [old, release("v0.0.10-alpha"), release("v0.0.9-alpha"), mine],
@@ -35,11 +42,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "draft": [dict(release("v0.0.3"), draft=True), mine],
             "oddtags": [release("nightly"), release("v9"), release("v1.2.3.4"), release("v0.0.3-../../x"), mine],
             "nodigest": [release("v0.0.3", digest=None)],
-            "elsewhere": [release("v0.0.3", browser_download_url="https://example.com/Crystal32.apk")],
-            "othertag": [release("v0.0.3", browser_download_url=page + "download/v0.0.1/Crystal32.apk")],
+            "elsewhere": [release("v0.0.3", browser_download_url="https://example.com/BeepWatch.apk")],
+            "othertag": [release("v0.0.3", browser_download_url=page + "download/v0.0.1/BeepWatch.apk")],
             "wrongdigest": [release("v0.0.3", digest="sha256:" + "0" * 64)],
         }
-        for k in ("cutoff", "short", "long", "moved", "away", "missing"):
+        for k in ("cutoff", "short", "long", "moved", "moved301", "moved307", "away", "missing"):
             lists[k] = [release("v0.0.3")]
         if case in lists:
             return self.answer(200, json.dumps(lists[case]).encode())
@@ -61,8 +68,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.answer(404, b"")
 
     def file(self, case):
-        if case == "moved" and "again" not in self.path:
-            self.send_response(302)
+        if case in ("moved", "moved301", "moved307") and "again" not in self.path:
+            self.send_response(int(case[5:] or 302))
             self.send_header("Location", self.path + "?again")
             self.end_headers()
         elif case == "away":  # to a place without https

@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
-	<key>CFBundleDisplayName</key><string>Crystal32</string>
-	<key>CFBundleExecutable</key><string>Crystal32</string>
-	<key>CFBundleIdentifier</key><string>app.crystal32</string>
+	<key>CFBundleDisplayName</key><string>Beep &amp; Watch</string>
+	<key>CFBundleExecutable</key><string>BeepWatch</string>
+	<key>CFBundleIdentifier</key><string>app.beepwatch</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>CFBundleName</key><string>Crystal32</string>
+	<key>CFBundleName</key><string>Beep &amp; Watch</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
 	<key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
@@ -44,5 +44,10 @@
 	<dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array></dict></dict>
 	<key>CFBundleIcons~ipad</key>
 	<dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string></array></dict></dict>
+	<key>CFBundleURLTypes</key>
+	<array><dict>
+		<key>CFBundleURLName</key><string>app.beepwatch</string>
+		<key>CFBundleURLSchemes</key><array><string>beepwatch</string></array>
+	</dict></array>
 </dict>
 </plist>

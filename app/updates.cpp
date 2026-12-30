@@ -76,7 +76,7 @@ void App::update_download() {
     update_busy = true;
     update_link->stop = false;
     const std::string title = "Downloading " + number(update_found.tag);
-    open_panel({title, {"0%"}, {{"Cancel", [link = update_link] { link->stop = true; }}}, 0});
+    open_panel({title, {"0%"}, {{"Cancel", [link = update_link] { link->stop = true; }}}, 0, true}); // a stray tap must not end it
     std::thread([link = update_link, r = update_found, title, file = pref + "update.apk"] {
         int shown = 0;
         const std::string error = update::download(r, file, [&](int64_t got) {

@@ -4,13 +4,15 @@
 #include "../import/lcd.h"
 #include "../import/romset.h"
 #include "gfx.h"
+#include <map>
+#include <set>
 
 namespace ui {
 
 // Everything slow, produced on the worker thread.
 struct GameData {
     const gw::GameInfo* info = nullptr;
-    std::unique_ptr<gw::Machine> machine;
+    std::unique_ptr<gw::Machine> machine, twin; // twin: the same without anything played, for the Runner
     std::vector<std::unique_ptr<gw::LcdPanel>> panels;
     std::vector<gw::View> views;
     int view = 0;
@@ -18,15 +20,16 @@ struct GameData {
     std::string error, warning, rom_note; // rom_note: the game works, but a ROM is not the usual one
 };
 
-// `view` < 0 picks the default. `quality` is the longest image side worth keeping.
-std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& rom_zip, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only = false);
+// `view` < 0 picks the default. `quality` is the longest image side worth keeping. still: nothing will be pressed, so without those pictures.
+std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& rom_zip, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only = false, bool still = false);
 // Views and images only, for a game that is already loaded.
-void load_art(GameData& d, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only = false);
+void load_art(GameData& d, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only = false, bool still = false);
 // Shows the LCD and its printed background, without the device around it.
+std::string view_label(std::string name); // a view of a pack in the words of the menus
 bool is_screen_view(const gw::View& v);
 void load_view_images(GameData& d, const std::string& art_zip, int quality);
 
-struct HitArea { SDL_FRect box; int input; bool printed = false, light = false; SDL_FRect shade{}; }; // printed: the pack has no picture of it pressed, so `shade` gets darker or lighter
+struct HitArea { SDL_FRect box; int input; bool printed = false, light = false, line = false, round = false; SDL_FRect shade{}; }; // printed: the pack has no picture of it pressed, so `shade` gets darker or lighter
 
 // A piece of the unit picture with buttons on it, see cuts.inc. In view units.
 enum class Cut { Left, Right, Small, Small2, PanelL, PanelR };
@@ -69,6 +72,8 @@ public:
     float detail(const gw::RectF& where) const; // pixels the artwork has there per view unit
     std::vector<uint8_t> read(SDL_Renderer* r, const gw::RectF& region, int w, int h); // that part as pixels (RGBA), with nothing pressed
     void draw_pressed(Gfx& g, SDL_FRect box, const gw::RectF& cut); // only what is held, over a picture of this part
+    bool holds(int input) const { const auto& i = data->info->inputs[input]; return from_->shown_.held[i.port] & i.mask; }
+    void pretend(const gw::Snapshot& s) { shown_ = s; } // for tests
     void draw_plate(Gfx& g, SDL_FRect box, const gw::RectF& cut, float radius, Color around);
     bool has_button_art() const; // does this view have on-unit buttons to press?
 
@@ -83,6 +88,11 @@ private:
     bool exact_ = false;          // draw(): `area` has the shape of the region, fill just that
     gw::Snapshot shown_;
     const GameView* from_ = this;
+    void trim_pressed(SDL_Renderer* r);   // upload(): leaves only the button in the pictures of the held buttons
+    void make_shades(SDL_Renderer* r);    // the same for buttons without such pictures
+    std::map<int, Texture> shades_;       // by input: the shape of what gets darker or lighter
+    const gw::LayoutItem* forced_ = nullptr; // draw(): just this button is held
+    std::set<std::string> alike_;           // those that show no difference to the unit
     Halo halo_;
 };
 

@@ -54,7 +54,9 @@ bool PlayScreen::face(SDL_FRect area, bool buttons, bool sides, const std::vecto
     w.sides = sides;
     w.holes = holes;
     w.keep = keep;
-    std::string key = std::to_string(v->data->view) + " " + std::to_string(w.mm) + std::to_string(buttons) + std::to_string(sides) + std::to_string(shown_device_);
+    w.g = a_.g.get();
+    w.two = two_ > 1;
+    std::string key = std::to_string(v->data->view) + " " + std::to_string(w.mm) + std::to_string(buttons) + std::to_string(sides) + std::to_string(shown_device_) + std::to_string(w.two);
     const auto add = [&](const SDL_FRect& b) { for (float f : {b.x, b.y, b.w, b.h}) key += " " + std::to_string(int(std::lround(f))); };
     add(w.area);
     for (auto& h : holes) add(h);
@@ -91,25 +93,34 @@ void PlayScreen::controller(SDL_FRect all, SDL_FRect area) {
     if (face(all, true, false, {})) return;
     chips_.clear();
     piece_hits_.clear();
-    const bool on_face = face(all, false, false, {}); // at least the colour of the unit
-    if (!on_face) corner_menu(all, true);
-    if ((pieces_wanted() && !unit_) || (!on_face && pieces(area, false))) return; // or their pictures are on the way
+    corner_menu(all, false);
     const auto plain = [&] {
         chips_.clear();
         const float row = std::min(52 * a_.s, area.h * .3f), gap = 20 * a_.s, w = (area.w - gap) / 2;
         touch_buttons({area.x, area.y, w, area.h - row}, {area.x + w + gap, area.y, w, area.h - row}, {area.x, area.y + area.h - row, area.w, row});
     };
+    const SDL_FRect whole = area;
     measuring_ = true;
     plain();
+    if (std::any_of(chips_.begin(), chips_.end(), [&](const auto& c) { return SDL_HasRectIntersectionFloat(&c.first, &pad_menu_); })) { const float y = pad_menu_.y + pad_menu_.h; area.h -= y - area.y; area.y = y; plain(); }
     measuring_ = false;
-    if (std::any_of(chips_.begin(), chips_.end(), [&](const auto& c) { return SDL_HasRectIntersectionFloat(&c.first, &pad_menu_); })) { const float y = pad_menu_.y + pad_menu_.h; area.h -= y - area.y; area.y = y; }
+    std::vector<SDL_FRect> keep;
+    for (auto& c : chips_) keep.push_back(c.first);
+    chips_.clear();
+    const bool on_face = face(all, false, false, {}, keep); // at least the colour of the unit, and its name
+    if (!on_face) corner_menu(all, true);
+    if (pieces_wanted() && !unit_) return; // their pictures are on the way
+    if (auto a = whole; !on_face && pieces(a, false)) return;
     plain();
 }
+
+std::string PlayScreen::spots() const { return face_ok_ && !piece_hits_.empty() ? face_.spots() : ""; }
 
 std::string PlayScreen::sizes() const {
     std::string r;
     if (piece_hits_.empty() || face_.sizes.empty()) return "no device controller";
     for (auto& s : face_.sizes) { char t[80]; std::snprintf(t, sizeof t, "%s%s %.1f", r.empty() ? "" : ", ", slot_name(*game_.info, slot_of(*game_.info, game_.info->inputs[s.input])).c_str(), s.w); r += t; }
+    if (!face_.has_name) r += ", NAME MISSING";
     return r;
 }
 
@@ -240,6 +251,57 @@ bool PlayScreen::pieces(SDL_FRect& a, bool sides) {
     return true;
 }
 
+// For --key heldtest: compares the controller with and without each button held. Only the button itself may change.
+std::string PlayScreen::held_test() {
+    auto* v = unit_view();
+    if (!v || !face_.ready() || face_.sizes.empty()) return "no device controller";
+    const auto& info = *game_.info;
+    const float dpi = names_dpi(), mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s;
+    int W = 0, H = 0;
+    for (auto& h : face_.hits) { W = std::max(W, int(h.box.x + h.box.w * 2)); H = std::max(H, int(h.box.y + h.box.h * 2)); }
+    const auto picture = [&](int input) {
+        std::vector<uint8_t> out;
+        gw::Snapshot s;
+        if (input >= 0) s.held[info.inputs[input].port] = uint8_t(info.inputs[input].mask);
+        (v_ ? v_.get() : v)->pretend(s);
+        Texture target(SDL_CreateTexture(a_.r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, W, H));
+        SDL_Texture* before = SDL_GetRenderTarget(a_.r);
+        SDL_SetRenderTarget(a_.r, target.get());
+        face_.draw(*a_.g, *v);
+        SDL_Surface* raw = SDL_RenderReadPixels(a_.r, nullptr);
+        SDL_SetRenderTarget(a_.r, before);
+        SDL_Surface* px = raw ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : nullptr;
+        SDL_DestroySurface(raw);
+        if (px) for (int y = 0; y < H; y++) out.insert(out.end(), static_cast<const uint8_t*>(px->pixels) + y * px->pitch, static_cast<const uint8_t*>(px->pixels) + y * px->pitch + W * 4);
+        SDL_DestroySurface(px);
+        return out;
+    };
+    std::string bad;
+    const auto up = picture(-1);
+    int tried = 0;
+    for (auto& h : face_.hits) {
+        const auto down = picture(h.input);
+        if (up.empty() || down.size() != up.size()) return "PROBLEM: no pictures";
+        float size = 5;
+        for (auto& s : face_.sizes) if (s.input == h.input) size = s.w;
+        float x = h.box.x + h.box.w / 2, y = h.box.y + h.box.h / 2;
+        for (auto& s : face_.sizes) if (s.input == h.input && s.at.x >= 0) { x = s.at.x; y = s.at.y; }
+        int in = 0, out = 0;
+        float far = 0;
+        for (int b = 0; b < H; b++) for (int a = 0; a < W; a++) {
+            const size_t i = (size_t(b) * W + a) * 4;
+            if (std::max({std::abs(up[i] - down[i]), std::abs(up[i + 1] - down[i + 1]), std::abs(up[i + 2] - down[i + 2])}) < 9) continue;
+            const float d = std::hypot(a - x, b - y) / mm;
+            far = std::max(far, d);
+            (d > std::max(size * .5f + 2.6f, size * .87f) ? out : in)++; // the ring and its shadow
+        }
+        tried++;
+        char t[120];
+        if (out > 0 || in < 20) { std::snprintf(t, sizeof t, " [%s: %d inside, %d outside, up to %.1f mm from its middle, %.1f mm large]", slot_name(info, slot_of(info, info.inputs[h.input])).c_str(), in, out, far, size); bad += t; }
+    }
+    return std::to_string(tried) + " buttons" + (bad.empty() ? " ok" : " PROBLEM" + bad);
+}
+
 // For --key touchtest: presses the middle of every button there is to touch and lets go again. Returns what went wrong.
 std::string PlayScreen::touch_test() {
     const auto& info = *game_.info;
@@ -282,9 +344,19 @@ std::string PlayScreen::touch_test() {
             }
             at.push_back(p);
         }
+        if (at.empty() && look == "face" && Face::rounds_game(info) && two_ < 2 && info.inputs[i].player == 1) continue; // one player: controller 2 can only pause
         if (at.empty()) { bad += " [" + name + " missing]"; continue; }
         for (auto& p : at) {
-            pointer(id, p.x, p.y, true);
+            pointer(id, p.x, p.y, true, true);
+            if (info.inputs[i].action == Action::Acl) { // asks, and is not pressed
+                if (!a_.panel || a_.panel->title.rfind("Reset ", 0) != 0 || !touches_.empty() || !held_.empty()) bad += " [" + name + " does not ask]";
+                a_.panel.reset();
+                pointer(id, 0, 0, false);
+                pointer(id, p.x, p.y, true); // a finger that only slides over it
+                if (a_.panel) { bad += " [" + name + " asks when a finger slides over it]"; a_.panel.reset(); }
+                pointer(id, 0, 0, false);
+                continue;
+            }
             std::string got;
             for (auto& [n, who] : held_) if (!who.empty()) got += (got.empty() ? "" : "+") + std::to_string(n);
             if (got != std::to_string(i)) bad += " [" + name + " pressed " + got + "]";

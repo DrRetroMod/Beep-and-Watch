@@ -1,5 +1,6 @@
 // Runs a handheld and its sound on a thread of its own, so slow drawing never disturbs either.
 #pragma once
+#include "clock.h"
 #include "game.h"
 #include <SDL3/SDL.h>
 #include <atomic>
@@ -14,7 +15,9 @@ namespace ui {
 class Runner {
 public:
     // `state`: a saved game, or empty. `tap`: receives a copy of the sound. The machine belongs to the runner from here on.
-    Runner(std::unique_ptr<gw::Machine> m, std::vector<uint8_t> state, bool timing, std::FILE* tap);
+    // `twin`: another machine with the same program, with which the clock is kept at local time; without one it only keeps running
+    // while the game is closed.
+    Runner(std::unique_ptr<gw::Machine> m, std::vector<uint8_t> state, bool timing, std::FILE* tap, std::unique_ptr<gw::Machine> twin = nullptr, bool follow = true);
     ~Runner();
     Runner(const Runner&) = delete;
     Runner& operator=(const Runner&) = delete;
@@ -23,6 +26,11 @@ public:
     void set_input(int input, bool down); // even the shortest press lasts long enough for the game to see it
     void release_all();
     void pause(bool on);
+    static long long local_time();        // seconds, as a calendar here would count them
+    static std::atomic<long long> shift;  // for tests: added to it
+    void reset();                         // as with new batteries: the unit forgets everything
+    void to_start();                      // back to the time display, before a game is chosen; keeps high score, alarm and clock. Takes a moment
+    int arrived();                        // once after to_start(): 1 there, -1 it could not get there and goes on as it was; otherwise 0
     gw::Snapshot look();
     std::vector<uint8_t> save();          // the machine, stamped with the time its clock is right for
     struct Sound { double reserve, target; int starved; }; // seconds queued, seconds wanted, times it ran dry
@@ -39,6 +47,12 @@ public:
 
 private:
     void loop();
+    void put_right();                     // the clock, at once; for when nobody sees it move
+    void tend_clock();                    // while running: for a clock that has yet to start, and for a new time zone
+    void begin_job();
+    void end_job();
+    void begin_return();
+    void end_return();
     void advance(int ticks);              // the machine, applying queued presses on the way
     void sound(double queued, bool back); // sends what advance() produced; `back`: just returned from a pause
     void restart_sound();                 // after a gap that was not the sound card's fault
@@ -56,6 +70,20 @@ private:
     long long wall_ = 0;                  // time of day when the machine last ran, in seconds
     double debt_ = 0;                     // seconds the handheld's clock is behind that
     bool paused_ = false, quit_ = false;
+    bool follow_ = false, by_hand_ = false; // keep the clock at local time; not now, as somebody has just set it
+    bool waiting_ = false, check_ = false;  // the clock does not run yet; it may have started
+    int laid_ = -1;                       // while it waits: the time it was given, as clock_minutes()
+    uint64_t since_ = 0, pressed_at_ = 0; // ticks of the last reset, and of the last button
+    unsigned presses_ = 0;
+    long long tended_ = 0;                // time of day when tend_clock() last looked
+    long long zone_ = 0;                  // local time less time of day
+    std::unique_ptr<gw::Machine> twin_;   // finds out how to put the clock right while the game goes on
+    std::thread job_;
+    std::atomic<bool> done_{false}, stop_{false};
+    bool returning_ = false;              // to_start() is at work: the unit stands still
+    bool return_job_ = false;             // and this is what job_ does
+    int arrived_ = 0;
+    struct { ClockFix fix; std::vector<uint8_t> state; uint64_t ticks = 0; unsigned presses = 0; int minute = 0; } work_;
 
     SDL_AudioStream* audio_ = nullptr;
     std::string sound_error_;

@@ -1,2 +1,2 @@
-rootProject.name = 'Crystal32'
+rootProject.name = 'BeepWatch'
 include ':app'

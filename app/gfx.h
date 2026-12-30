@@ -21,6 +21,8 @@ struct Halo {
 };
 
 enum class Weight { Medium, SemiBold };
+enum class Icon { None, Resume, Layout, Controls, Settings, Swap, Restart, Reset, Games, Close, Theme, Sun, Moon, Around, Lcd, Volume, OneScreen, TwoScreens, Displays, Touch, Style, Hints,
+    Folder, Import, Launch, Clock, Bell, Search, About, Picture, Match, File, Check, Back, Plus, Minus, Left, Right };
 
 class Gfx {
 public:
@@ -37,6 +39,7 @@ public:
     float text(const std::string& s, float x, float y, float size, Color c, Weight w = Weight::Medium);
     float text_width(const std::string& s, float size, Weight w = Weight::Medium);
     std::string fit(const std::string& s, float size, float max_width, Weight w = Weight::Medium);
+    void icon(Icon i, float x, float y, float size, Color c); // icons.cpp
     float ascent(float size, Weight w = Weight::Medium);
 
 private:
@@ -44,6 +47,7 @@ private:
     Font& font(int px, Weight w);
     SDL_Renderer* r_;
     std::map<std::pair<int, int>, std::shared_ptr<Font>> fonts_;
+    std::map<std::pair<int, int>, Texture> icons_;
 };
 
 } // namespace ui

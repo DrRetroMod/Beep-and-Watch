@@ -1,4 +1,4 @@
-package app.crystal32;
+package app.beepwatch;
 
 import android.provider.OpenableColumns;
 import android.content.ClipData;
@@ -26,10 +26,10 @@ import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLControllerManager;
 
 /** SDL draws on the display the app was opened on; the other one, if any, gets a Presentation. */
-public class GwActivity extends SDLActivity implements DisplayManager.DisplayListener {
-    private static final String TAG = "Crystal32";
+public class GameActivity extends SDLActivity implements DisplayManager.DisplayListener {
+    private static final String TAG = "BeepWatch";
     private static final int PICK_FOLDER = 4201, PICK_ART = 4202, PICK_ART_FOLDER = 4203;
-    private static GwActivity self;
+    private static GameActivity self;
     private DisplayManager displays;
     private Second second;
     private boolean started;
@@ -42,6 +42,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
     static native void nativeInstallFailed(String why);
     static native void nativeFolder(String uri);
     static native void nativeArt(String[] namesAndUris);
+    static native void nativeGame(String what);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -49,10 +50,32 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
         if (mBrokenLibraries) return;
         self = this;
         nativeInit();
+        game(getIntent());
         mSurface.setDefaultFocusHighlightEnabled(false); // Android would lay a light veil over the whole picture once keys are used
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         displays = getSystemService(DisplayManager.class);
         displays.registerDisplayListener(this, null);
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); game(i); }
+
+    /** A game another app asked for, see GwActivity. One that is opened again from the list of recent apps is old news. */
+    private static void game(Intent i) {
+        String what = i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ? null : i.getStringExtra(GwActivity.GAME);
+        if (what != null && !mBrokenLibraries) nativeGame(what);
+    }
+
+    /** Back to the app that started the game. */
+    static void leave() {
+        final GameActivity a = self;
+        if (a != null) a.runOnUiThread(() -> a.moveTaskToBack(true));
+    }
+
+    /** What the owner of an address calls the file, or "". */
+    static String nameOf(String uri) {
+        final GameActivity a = self;
+        return a == null ? "" : a.displayName(Uri.parse(uri));
     }
 
     /**
@@ -86,7 +109,9 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
     protected void onDestroy() {
         if (displays != null) displays.unregisterDisplayListener(this);
         if (self == this) self = null;
-        super.onDestroy();
+        boolean over = isFinishing();
+        super.onDestroy(); // waits until the game is saved
+        if (over) System.exit(0); // SDL cannot start a second time in the same process
     }
 
     @Override public void onDisplayAdded(int id) { updateSecond(); }
@@ -133,7 +158,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
     private class Second extends Presentation implements SurfaceHolder.Callback {
         private SurfaceView view;
 
-        Second(Display d) { super(GwActivity.this, d); }
+        Second(Display d) { super(GameActivity.this, d); }
 
         @Override
         protected void onCreate(Bundle state) {
@@ -201,7 +226,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(15000);
                 c.setUseCaches(false);
-                c.setRequestProperty("User-Agent", "Crystal32"); // the usual one names the device
+                c.setRequestProperty("User-Agent", "BeepWatch"); // the usual one names the device
                 c.setRequestProperty("Accept-Encoding", "identity");
                 int status = c.getResponseCode();
                 String to = c.getHeaderField("Location");
@@ -228,7 +253,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
 
     /** Hands a checked APK to Android's installer, which asks the user before anything happens. */
     static void install(String file) {
-        final GwActivity a = self;
+        final GameActivity a = self;
         if (a == null) return;
         new Thread(() -> {
             java.io.File apk = new java.io.File(file);
@@ -261,7 +286,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
     }
 
     private static void installResult(Intent i) {
-        final GwActivity a = self;
+        final GameActivity a = self;
         if (a == null) return;
         int status = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_FAILURE);
         if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -291,7 +316,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
     }
 
     private static void pick(Intent i, int request) {
-        final GwActivity a = self;
+        final GameActivity a = self;
         if (a == null) return;
         a.runOnUiThread(() -> { try { a.startActivityForResult(i, request); } catch (Exception e) { Log.e(TAG, "no file picker", e); } });
     }
@@ -329,7 +354,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
     /** Every file below the folder: path below it, URI, URI of the folder it is in, and so on. */
     static String[] listFiles(String tree) {
         ArrayList<String> out = new ArrayList<>();
-        GwActivity a = self;
+        GameActivity a = self;
         if (a != null) {
             Uri t = Uri.parse(tree);
             // a folder further down is named as a document inside the tree the user allowed
@@ -357,7 +382,7 @@ public class GwActivity extends SDLActivity implements DisplayManager.DisplayLis
     }
 
     static int openUri(String uri) {
-        GwActivity a = self;
+        GameActivity a = self;
         if (a == null) return -1;
         try (ParcelFileDescriptor p = a.getContentResolver().openFileDescriptor(Uri.parse(uri), "r")) {
             return p == null ? -1 : p.detachFd();
