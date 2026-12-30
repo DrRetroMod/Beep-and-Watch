@@ -1,5 +1,6 @@
 // Checks the control bindings of every game: nothing playable without a key and a button, nothing doubled, and changing them.
 #include "../app/controls.h"
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
