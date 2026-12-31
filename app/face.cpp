@@ -1519,6 +1519,143 @@ bool Face::paint(SDL_Renderer* r, GameView& v, const std::vector<SDL_FRect>& hol
     return true;
 }
 
+// Puts what is printed on a badge into its middle, on the same metal without it. The frame stays as it is.
+// room: around the print, as a part of the height; the badge then gets the width for it. 0: badge and print keep their size.
+// other, slope: where another surface shows in the lower left corner (below a line), as parts of the height; there is one at the
+// upper right as well then, the same on all that have them.
+static std::shared_ptr<Flat> centred(const std::shared_ptr<Flat>& in, float room, float other, float slope) {
+    const int w = in->w, h = in->h, frame = int(std::ceil(h * .0437f));
+    const float round_ = h * .28f;
+    const auto pixel = [&](int x, int y) { return &in->px[(size_t(y) * size_t(w) + size_t(x)) * 4]; };
+    const auto at = [&](int x, int y) { return size_t(y) * size_t(w) + size_t(x); };
+    const auto metal = [&](int x, int y) { // not the frame, not the other surface
+        return rounded({0, 0, float(w), float(h)}, round_, x + .5f, y + .5f) < -float(frame) && (other <= 0 || (y < other * h + slope * x && x < 3.06f * h + .47f * y));
+    };
+    // the metal: each line by its own middle values, left to right, as the print would have it without letters
+    const int iw = w - 2 * frame, ih = h - 2 * frame;
+    if (iw < 20 || ih < 20) return in;
+    std::vector<uint8_t> inner(size_t(iw) * size_t(ih) * 4);
+    for (int y = 0; y < ih; y++) std::memcpy(&inner[size_t(y) * size_t(iw) * 4], pixel(frame, y + frame), size_t(iw) * 4);
+    const Ground ground(inner, iw, ih);
+    const auto base = [&](float x, float y, int c) { return ground.at(std::clamp(int(x) - frame, 0, iw - 1), std::clamp(int(y) - frame, 0, ih - 1), c); };
+    // the pieces of the print
+    std::vector<int> part(size_t(w) * size_t(h), 0);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (metal(x, y)) for (int c = 0; c < 3; c++) if (std::fabs(pixel(x, y)[c] - base(float(x), float(y), c)) > 45) part[at(x, y)] = 1;
+    struct Piece { int x0, y0, x1, y1, n; bool edge; }; // edge: it reaches where the metal ends
+    std::vector<Piece> pieces;
+    std::vector<int> todo;
+    for (int i = 0; i < w * h; i++) if (part[size_t(i)] == 1) {
+        Piece p{w, h, 0, 0, 0, false};
+        const int number = int(pieces.size()) + 2;
+        todo.assign(1, i);
+        part[size_t(i)] = number;
+        while (!todo.empty()) {
+            const int here = todo.back(), x = here % w, y = here / w;
+            todo.pop_back();
+            p.x0 = std::min(p.x0, x); p.y0 = std::min(p.y0, y); p.x1 = std::max(p.x1, x + 1); p.y1 = std::max(p.y1, y + 1); p.n++;
+            p.edge |= !metal(x, y + 2) || !metal(x + 2, y);
+            for (int b = std::max(0, y - 1); b <= std::min(h - 1, y + 1); b++) for (int a = std::max(0, x - 1); a <= std::min(w - 1, x + 1); a++)
+                if (int& q = part[at(a, b)]; q == 1) { q = number; todo.push_back(b * w + a); }
+        }
+        pieces.push_back(p);
+    }
+    const auto counts = [&](const Piece& p) { return p.n >= h * h / (room > 0 && !p.edge ? 1200 : 400); }; // not a scratch
+    for (auto& q : part) if (q >= 2 && !counts(pieces[size_t(q) - 2])) q = 0;
+    pieces.erase(std::remove_if(pieces.begin(), pieces.end(), [&](const Piece& p) { return !counts(p); }), pieces.end());
+    if (pieces.empty()) return in;
+    const auto box = [&](const auto& which) { Piece all{w, h, 0, 0, 0, false}; for (auto& p : pieces) if (which(p)) { all.x0 = std::min(all.x0, p.x0); all.y0 = std::min(all.y0, p.y0); all.x1 = std::max(all.x1, p.x1); all.y1 = std::max(all.y1, p.y1); all.n++; } return all; };
+    const Piece all = box([](const Piece&) { return true; });
+    const int tall = all.y1 - all.y0;
+    const Piece letters = box([&](const Piece& p) { return p.y1 - p.y0 >= tall * .4f; });
+    if (!letters.n) return in;
+    // a small trade mark at the upper end does not count
+    const Piece name = box([&](const Piece& p) { return p.y1 - p.y0 >= tall * .4f || p.x0 < letters.x1 || p.y0 + p.y1 > all.y0 + all.y1; });
+    // what the letters enclose belongs to them
+    std::vector<uint8_t> outside(part.size(), 0);
+    for (int x = 0; x < w; x++) for (const int y : {0, h - 1}) if (!part[at(x, y)] && !outside[at(x, y)]) { outside[at(x, y)] = 1; todo.push_back(y * w + x); }
+    while (!todo.empty()) {
+        const int here = todo.back(), x = here % w, y = here / w;
+        todo.pop_back();
+        for (const auto& [a, b] : {std::pair<int, int>{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}}) if (a >= 0 && b >= 0 && a < w && b < h && !part[at(a, b)] && !outside[at(a, b)]) { outside[at(a, b)] = 1; todo.push_back(b * w + a); }
+    }
+    // how far each pixel is from the print
+    std::vector<float> far(part.size());
+    for (size_t i = 0; i < far.size(); i++) far[i] = outside[i] ? 1e6f : 0;
+    const auto near = [&](int x, int y, int a, int b, float d) { if (a >= 0 && b >= 0 && a < w && b < h) far[at(x, y)] = std::min(far[at(x, y)], far[at(a, b)] + d); };
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { near(x, y, x - 1, y, 1); near(x, y, x, y - 1, 1); near(x, y, x - 1, y - 1, 1.41f); near(x, y, x + 1, y - 1, 1.41f); }
+    for (int y = h - 1; y >= 0; y--) for (int x = w - 1; x >= 0; x--) { near(x, y, x + 1, y, 1); near(x, y, x, y + 1, 1); near(x, y, x + 1, y + 1, 1.41f); near(x, y, x - 1, y + 1, 1.41f); }
+    const float full = h * .02f, none = h * .045f; // the print with its soft edge
+    const auto clean = [&](int x, int y) { return far[at(x, y)] > none && x > 1 && y > 1 && x < w - 2 && y < h - 2 && metal(x - 2, y - 2) && metal(x + 2, y - 2) && metal(x - 2, y + 2) && metal(x + 2, y + 2); };
+    // the largest piece of plain metal; it is repeated back and forth
+    SDL_Rect plain{0, 0, 0, 0};
+    std::vector<int> up(size_t(w), 0);
+    long most = 0;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) up[size_t(x)] = clean(x, y) ? up[size_t(x)] + 1 : 0;
+        for (int x = 0; x < w; x++) for (int a = x, low = up[size_t(x)]; a >= 0 && low > 0; a--) {
+            low = std::min(low, up[size_t(a)]);
+            if (const long n = long(std::min(low, h / 2)) * std::min(x - a + 1, h); low > 0 && n > most) { most = n; plain = {a, y - low + 1, x - a + 1, low}; }
+        }
+    }
+    if (plain.w < 6 || plain.h < 3) return in;
+    // how light the metal is around a place, by the plain metal nearest to it
+    std::vector<double> sums(size_t(w + 1) * size_t(h + 1) * 4, 0);
+    const auto sum_at = [&](int x, int y, int c) -> double& { return sums[(size_t(y) * size_t(w + 1) + size_t(x)) * 4 + size_t(c)]; };
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const bool counted = clean(x, y);
+        for (int c = 0; c < 4; c++) sum_at(x + 1, y + 1, c) = sum_at(x, y + 1, c) + sum_at(x + 1, y, c) - sum_at(x, y, c) + (!counted ? 0 : c == 3 ? 1 : pixel(x, y)[c]);
+    }
+    struct Shade { float c[3]; };
+    const auto shade = [&](int x, int y) {
+        for (int a = h / 8, b = std::max(1, h / 80);; a *= 2, b *= 2) {
+            const int x0 = std::max(0, x - a), x1 = std::min(w, x + a + 1), y0 = std::max(0, y - b), y1 = std::min(h, y + b + 1);
+            const auto in_it = [&](int c) { return sum_at(x1, y1, c) - sum_at(x0, y1, c) - sum_at(x1, y0, c) + sum_at(x0, y0, c); };
+            if (const double n = in_it(3); n >= h / 4 || (a > w && b > h)) return n < 1 ? Shade{{base(float(x), float(y), 0), base(float(x), float(y), 1), base(float(x), float(y), 2)}} : Shade{{float(in_it(0) / n), float(in_it(1) / n), float(in_it(2) / n)}};
+        }
+    };
+    const auto fold = [](int d, int len) { if (len < 2) return 0; const int t = ((d % (2 * len - 2)) + 2 * len - 2) % (2 * len - 2); return t < len ? t : 2 * len - 2 - t; };
+
+    const Piece& it = room > 0 ? all : name;
+    const float k = room > 0 ? std::min(1.f, h * (1 - 2 * room) / tall) : 1;
+    auto out = std::make_shared<Flat>();
+    out->h = h;
+    out->w = room > 0 ? int(std::lround((all.x1 - all.x0) * k + 2 * room * 1.3f * h)) : w;
+    out->px.resize(size_t(out->w) * size_t(h) * 4);
+    const float mx = (it.x0 + it.x1) / 2.f, my = (it.y0 + it.y1) / 2.f;
+    const float tx = room > 0 ? out->w / 2.f : mx + std::round(w / 2.f - mx), ty = room > 0 ? h / 2.f : my + std::round(h / 2.f - my); // whole pixels stay sharp
+    for (int y = 0; y < h; y++) for (int x = 0; x < out->w; x++) {
+        uint8_t* p = &out->px[(size_t(y) * size_t(out->w) + size_t(x)) * 4];
+        p[3] = 255;
+        const float d = -rounded({0, 0, float(out->w), float(h)}, round_, x + .5f, y + .5f);
+        if (d < frame) { std::memcpy(p, room > 0 ? pixel(w / 2, std::clamp(int(d), 0, frame)) : pixel(x, y), 4); continue; }
+        // the metal
+        const float gx = room > 0 ? x * float(w) / out->w : float(x);
+        float c3[3];
+        if (room <= 0 && far[at(x, y)] > none) for (int c = 0; c < 3; c++) c3[c] = pixel(x, y)[c];
+        else {
+            const int a = plain.x + fold(x - plain.x, plain.w), b = plain.y + fold(y - plain.y, plain.h);
+            // beside another surface: as light as the metal a little further in
+            const float low = other > 0 ? std::min(float(y), other * h + slope * gx - .08f * h) : float(y), left = other > 0 ? std::min(gx, 3.06f * h + .47f * low - .08f * h) : gx;
+            const auto here = shade(std::clamp(int(left), 0, w - 1), std::clamp(int(low), 0, h - 1)), there = shade(a, b);
+            for (int c = 0; c < 3; c++) c3[c] = pixel(a, b)[c] + here.c[c] - there.c[c];
+        }
+        // the print over it
+        const float fx = (x + .5f - tx) / k + mx - .5f, fy = (y + .5f - ty) / k + my - .5f;
+        const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+        float sum[4] = {};
+        for (int b = 0; b < 2; b++) for (int a = 0; a < 2; a++) {
+            const float part_of = (a ? fx - x0 : 1 - (fx - x0)) * (b ? fy - y0 : 1 - (fy - y0));
+            const int xx = x0 + a, yy = y0 + b;
+            if (part_of <= 0 || xx < 0 || yy < 0 || xx >= w || yy >= h || !metal(xx, yy)) continue;
+            const float seen = std::clamp((none - far[at(xx, yy)]) / (none - full), 0.f, 1.f) * part_of;
+            for (int c = 0; c < 3; c++) sum[c] += pixel(xx, yy)[c] * seen;
+            sum[3] += seen;
+        }
+        for (int c = 0; c < 3; c++) p[c] = uint8_t(std::clamp(sum[c] + c3[c] * (1 - sum[3]) + .5f, 0.f, 255.f));
+    }
+    return out;
+}
+
 std::shared_ptr<Flat> Face::sign(GameView& v, int high) {
     if (!load(nullptr, v)) return nullptr;
     const auto found = groups_.find(int(Part::Name));
@@ -1526,8 +1663,18 @@ std::shared_ptr<Flat> Face::sign(GameView& v, int high) {
     Group g = found->second;
     const bool plate = g.flags & fHard; // it has one of its own
     const float mm = high / 7.f, pad = plate ? 0 : 1.1f * mm, side = plate ? 0 : 2.4f * mm;
+    const auto* unit = v.unit_box();
+    const auto shaped = [&](float shape) { return unit && plate && std::fabs(unit->w / unit->h / shape - 1) < .03f; };
+    const bool pair = shaped(kPair), hockey = named("dkhockey", v.data->info->id);
+    if (pair) { // these reach further than their place on the controller has room for
+        auto& a = g.atoms[0];
+        const float top = hockey ? .7525f : .7555f, low = hockey ? .880f : .887f;
+        a.cut.y = unit->y + unit->h * top;
+        a.cut.h = unit->h * (low - top);
+        g.all = a.seen = a.cut;
+    }
     g.k = (high - 2 * pad) / g.all.h;
-    const int w = int(std::ceil(g.all.w * g.k + 2 * side));
+    int w = int(std::ceil(g.all.w * g.k + 2 * side));
     if (w < high / 2 || w > high * 12) return nullptr;
     want_ = {};
     want_.area = {0, 0, float(w), float(high)};
@@ -1539,7 +1686,11 @@ std::shared_ptr<Flat> Face::sign(GameView& v, int high) {
     if (const auto second = columns_.find(int(Part::Second)); second != columns_.end()) groups_[int(Part::Second)] = second->second;
     flip_ = !plate && g.flags & fSecond;
     if (!paint(nullptr, v, {}) || !pixels_) return nullptr;
-    const auto out = pixels_;
+    auto out = pixels_;
+    // where the print sits off the middle of the cut
+    if (pair) out = hockey ? centred(out, .12f, .793f, .32f) : centred(out, .12f, .765f, .33f);
+    else if (shaped(kWide)) out = centred(out, 0, 0, 0);
+    w = out->w;
     const float radius = plate && !(g.atoms[0].flags & fPill) ? high * .28f : high * .5f;
     for (int y = 0; y < high; y++) for (int x = 0; x < w; x++) {
         uint8_t* p = &out->px[(size_t(y) * size_t(w) + size_t(x)) * 4];

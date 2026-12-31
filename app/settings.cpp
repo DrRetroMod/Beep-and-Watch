@@ -49,18 +49,17 @@ int RowList::frame(App& a_, const std::string& title, const std::string& beside,
     if (drawing) drawing(beside_rows ? SDL_FRect{b.x + pad + 4 * s, top, column - 12 * s, std::min(view, 220 * s)} : SDL_FRect{b.x + pad, b.y + title_h - 4 * s, bw - 2 * pad, picture - 10 * s});
     if (reveal && n) { // with the title of its group
         const float y = at[size_t(sel)];
-        scroll = std::clamp(scroll, y + tall(rows[size_t(sel)]) - view, std::max(y + tall(rows[size_t(sel)]) - view, sel == 0 ? 0 : y - (first(sel) ? over : 0)));
+        scroll.to(std::clamp(scroll.at, y + tall(rows[size_t(sel)]) - view, std::max(y + tall(rows[size_t(sel)]) - view, sel == 0 ? 0 : y - (first(sel) ? over : 0))));
         reveal = false;
     }
-    if (a_.pressed && a_.my > top && a_.my < top + view) { if (drag >= 0) scroll -= a_.my - drag; drag = a_.my; } else drag = -1;
-    scroll = std::clamp(scroll, 0.f, std::max(0.f, y0 - view));
+    scroll.step(a_, top, view, y0 - view);
     int hit = -1;
     way = 1;
     const SDL_Rect clip{int(b.x), int(top), int(bw), int(view + 1)};
     SDL_SetRenderClipRect(a_.r, &clip);
     for (int i = 0; i < n; i++) {
         const Row& r = rows[size_t(i)];
-        const SDL_FRect c{b.x + pad + column, top + at[size_t(i)] - scroll, bw - 2 * pad - column, tall(r) - 5 * s};
+        const SDL_FRect c{b.x + pad + column, top + at[size_t(i)] - scroll.at, bw - 2 * pad - column, tall(r) - 5 * s};
         const bool under = narrow && c.h > row; // its choices on a second line
         if (first(i) && c.y > top && c.y - over < top + view) g.text(r.group, c.x + 12 * s, c.y - 20 * s, 13 * s, theme.soft, Weight::SemiBold);
         if (c.y + c.h < top || c.y > top + view) continue;
@@ -98,7 +97,7 @@ int RowList::frame(App& a_, const std::string& title, const std::string& beside,
     SDL_SetRenderClipRect(a_.r, nullptr);
     if (y0 > view + 1) { // there is more
         const float bar = view * view / y0;
-        g.round({b.x + bw - 8 * s, top + scroll / y0 * view, 3 * s, bar}, 1.5f * s, theme.soft);
+        g.round({b.x + bw - 8 * s, top + scroll.at / y0 * view, 3 * s, bar}, 1.5f * s, theme.soft);
     }
     if (hit >= 0) a_.clicked = false;
     if (hit >= 0) select(rows, hit);
@@ -122,7 +121,7 @@ Row helper_shuts_row(App& a) {
         shown(a);
     }, Row::Turn, "Controls", {}};
 }
-Row touch_row(App& a) { return {Icon::Touch, "Touch buttons", a.show_keys ? "Always" : "Only without a controller", [&a](int) { a.show_keys = !a.show_keys; shown(a); }, Row::Turn, "Controls", {}}; }
+Row touch_row(App& a) { return {Icon::Touch, "Show touch buttons", a.show_keys ? "Always" : "Only without a controller", [&a](int) { a.show_keys = !a.show_keys; shown(a); }, Row::Turn, "Controls", {}}; }
 Row style_row(App& a) { return {Icon::Style, "Touch button style", a.touch_look == App::TouchLook::Unit ? "Like the device" : a.touch_look == App::TouchLook::Panels ? "Device side panels" : "Plain", [&a](int way) { a.touch_look = App::TouchLook((int(a.touch_look) + 3 + way) % 3); shown(a); }, Row::Turn, "Controls", {}}; }
 Row unlit_row(App& a) {
     return {Icon::Lcd, "Unlit characters", a.ghost <= 0 ? "Off" : a.ghost < .07f ? "Faint" : "Strong", [&a](int way) {
@@ -142,8 +141,8 @@ Row about_row(App& a) {
             "An emulator for Game & Watch handhelds. Not connected to or approved by Nintendo; Game & Watch is a trademark of Nintendo.",
             "Copyright 2026 DrRetroMod. Free to use, all rights reserved.",
             "Thanks to the makers of MAME, whose work on these chips the emulation is built on (BSD-3-Clause), and to everyone who scans and draws the artwork of the devices.",
-            "Also inside: SDL, stb, NanoSVG, pugixml and the Barlow typeface. Their licences are listed with the source code."},
-            {{"Open the project's page", [] { SDL_OpenURL("https://github.com/" GW_PROJECT); }}, {"Close", [] {}}}, 1, false, 0, true});
+            "Also inside: SDL, stb, NanoSVG, pugixml and the Barlow typeface."},
+            {{"Licences", [&a] { a.licences(); }}, {"Open the project's page", [] { SDL_OpenURL("https://github.com/" GW_PROJECT); }}, {"Close", [] {}}}, 2, false, 0, true});
         shown(a);
     }, Row::Open, "App", {}};
 }
@@ -197,8 +196,8 @@ void ControlsEditor::start(const gw::GameInfo* game) {
     open = true;
     only_this = reveal = false;
     sel = 0;
-    waiting = scroll = 0;
-    drag = -1;
+    waiting = 0;
+    scroll.to(0);
     note.clear();
 }
 
@@ -206,7 +205,7 @@ bool ControlsEditor::event(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN: if (!e.key.repeat || !waiting) press(kKeys, e.key.scancode, 0); return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: press(kPad, e.gbutton.button, e.gbutton.which); return true;
-    case SDL_EVENT_MOUSE_WHEEL: scroll -= e.wheel.y * 40 * a_.s; return true;
+    case SDL_EVENT_MOUSE_WHEEL: scroll.by(-e.wheel.y * 60 * a_.s); return true;
     case SDL_EVENT_TEXT_INPUT: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: return true; // drawn and checked in frame()
     }
     return false;
@@ -349,15 +348,14 @@ void ControlsEditor::frame() {
         if (keys) { g.text("Keyboard", x, y0 + 78 * s, 14 * s, theme.soft); next += cw * .24f; }
         g.text("Controller", next, y0 + 78 * s, 14 * s, theme.soft);
     }
-    if (reveal && sel < n) { const float y = sel / cols * row; scroll = std::clamp(scroll, y + row - view, std::max(0.f, y)); }
+    if (reveal && sel < n) { const float y = sel / cols * row; scroll.to(std::clamp(scroll.at, y + row - view, std::max(0.f, y))); }
     reveal = false;
-    if (a_.pressed && a_.my > top && a_.my < top + view) { if (drag >= 0) scroll -= a_.my - drag; drag = a_.my; } else drag = -1;
-    scroll = std::clamp(scroll, 0.f, std::max(0.f, lines * row - view));
+    scroll.step(a_, top, view, lines * row - view);
     const SDL_Rect clip{int(box.x), int(top), int(bw), int(view)};
     int hit = -1;
     SDL_SetRenderClipRect(a_.r, &clip);
     for (int i = 0; i < n; i++) {
-        const SDL_FRect b{pad + (i % cols) * (cw + gap), top + (i / cols) * row - scroll, cw, row - 6 * s};
+        const SDL_FRect b{pad + (i % cols) * (cw + gap), top + (i / cols) * row - scroll.at, cw, row - 6 * s};
         if (b.y > top + view || b.y + b.h < top) continue;
         const bool on = i == sel, wait = on && waiting > 0, hot = a_.hover(b) && a_.my > top && a_.my < top + view;
         if (on) g.outline(b, 6 * s, 2 * s, wait ? theme.alert : theme.ink, theme.raised); else g.round(b, 6 * s, hot ? theme.raised : theme.sunken);
@@ -454,11 +452,9 @@ static std::string folder_name(const std::string& path) {
 
 Screens LibraryScreen::screens(bool two) {
     const int k = (a_.dual() ? 0 : 2) + two;
-    return {k, two ? 2 : 1, a_.swapped(k), a_.usual[k], [this, k](const App::Layout& l) {
-        a_.usual[k] = l;
-        const std::string end = "/" + std::to_string(k);
-        int own = 0;
-        for (auto& [who, x] : a_.layouts) own += who.size() > 2 && who.compare(who.size() - 2, 2, end) == 0;
+    return {k, two ? 2 : 1, a_.swapped(k), a_.usual_for(k), [this, k](const App::Layout& l) {
+        a_.set_usual(k, l);
+        const int own = a_.own_layouts();
         note_ = own == 0 ? "" : own == 1 ? "1 game keeps its own" : std::to_string(own) + " games keep their own";
     }};
 }
@@ -469,16 +465,8 @@ std::vector<Row> LibraryScreen::rows() {
     case Page::Main:
         r.push_back(theme_row(a_));
         r.push_back(volume_row(a_));
-        r.push_back({Icon::OneScreen, "Layout for one-screen games", game_name(screens(false), screens(false).now), [this](int) { go(Page::One); }, Row::Open, "Screens", {}});
-        r.push_back({Icon::TwoScreens, "Layout for two-screen games", game_name(screens(true), screens(true).now), [this](int) { go(Page::Two); }, Row::Open, "Screens", {}});
+        r.push_back({Icon::Layout, "Screens & touch", game_name(screens(false), screens(false).now), [this](int) { go(Page::Screens); }, Row::Open, "Screens", {}});
         r.push_back({Icon::Controls, "Controls", "", [this](int) { pushed_.clear(); edit_.start(nullptr); }, Row::Open, "Controls", {}});
-#ifdef GW_MOBILE
-        r.push_back(touch_row(a_));
-        r.push_back(style_row(a_));
-#else
-        if (a_.as_touch || a_.dual()) r.push_back(style_row(a_));
-#endif
-        r.push_back(hints_row(a_));
         if (a_.helper_pad()) { r.push_back(helper_row(a_)); if (a_.at_start != App::AtStart::Never) r.push_back(helper_shuts_row(a_)); }
         r.push_back({Icon::Folder, "Game folders", a_.folders.empty() ? "None" : std::to_string(a_.folders.size()), [this](int) { go(Page::Folders); }, Row::Open, "Games", {}});
         r.push_back({Icon::Import, "Import artwork", "", [this](int) { a_.art_panel(nullptr); }, Row::Open, "Games", {}});
@@ -488,9 +476,19 @@ std::vector<Row> LibraryScreen::rows() {
         r.push_back(check_row(a_));
         r.push_back(about_row(a_));
         break;
-    case Page::One: case Page::Two:
-        screens_rows(a_, r, screens(page_ == Page::Two), [this] { bool& to = a_.swap[page_ == Page::Two]; to = !to; a_.second_dirty = true; a_.redraw(); });
+    case Page::Screens: {
+        const auto one = screens(false), two = screens(true);
+        const auto touch = [&](const Screens& p) {
+#ifdef GW_MOBILE
+            return touch_rows(a_, p, a_.show_keys || (!p.now.device && !a_.has_pad()));
+#else
+            return touch_rows(a_, p, a_.as_touch && !p.now.device);
+#endif
+        };
+        const auto t1 = touch(one), t2 = touch(two);
+        screens_rows(a_, r, one, &two, {t1.style || t2.style, t1.show || t2.show, t1.names || t2.names}, [this] { a_.swap[0] = a_.swap[1] = !a_.swap[0]; a_.second_dirty = true; a_.redraw(); });
         break;
+    }
     case Page::Folders:
         for (auto& f : a_.folders) r.push_back({Icon::Folder, folder_name(f), "Remove", [this, f](int) {
             a_.open_panel({"Remove " + folder_name(f) + "?", {"Its games leave the library. The folder and your files stay as they are."}, {{"Remove from the library", [this, f] { a_.remove_folder(f); }}, {"Cancel", [] {}}}, 1});
@@ -524,7 +522,7 @@ void LibraryScreen::back() {
     a_.second_dirty = true;
     a_.redraw();
     if (page_ == Page::Main) { open_ = false; return; }
-    const char* from = page_ == Page::One ? "Layout for one-screen games" : page_ == Page::Two ? "Layout for two-screen games" : "Game folders";
+    const char* from = page_ == Page::Screens ? "Screens & touch" : "Game folders";
     go(Page::Main);
     list_.sel = -1;
     list_.on = from;
@@ -572,11 +570,11 @@ std::string LibraryScreen::menu_test() {
     std::string out;
     a_.cut.clear();
     open_ = true;
-    for (const Page p : {Page::Main, Page::One, Page::Two, Page::Folders}) {
+    for (const Page p : {Page::Main, Page::Screens, Page::Folders}) {
         go(p);
         for (int i = 0; i < int(rows().size()); i++) { list_.select(rows(), i); list_.reveal = true; settings_frame(); }
         go(p);
-        out += (out.empty() ? "" : "; ") + std::string(p == Page::Main ? "settings " : p == Page::One ? "one-screen " : p == Page::Two ? "two-screen " : "folders ")
+        out += (out.empty() ? "" : "; ") + std::string(p == Page::Main ? "settings " : p == Page::Screens ? "screens " : "folders ")
             + test_rows(list_, [&] { return rows(); }, [&](int way) { settings_event(way > 0 ? SDL_GAMEPAD_BUTTON_DPAD_RIGHT : SDL_GAMEPAD_BUTTON_DPAD_LEFT); list_.reveal = true; settings_frame(); });
     }
     go(Page::Main);
@@ -590,9 +588,12 @@ std::string LibraryScreen::menu_test() {
 
 void LibraryScreen::settings_frame() {
     int way = 1;
-    const char* title = page_ == Page::Main ? "Settings" : page_ == Page::One ? "Layout for one-screen games" : page_ == Page::Two ? "Layout for two-screen games" : "Game folders";
+    const char* title = page_ == Page::Main ? "Settings" : page_ == Page::Screens ? "Screens & touch" : "Game folders";
     list_.drawing = nullptr;
-    if (page_ == Page::One || page_ == Page::Two) list_.drawing = [this](SDL_FRect b) { screens_drawing(a_, screens(page_ == Page::Two), b); };
+    if (page_ == Page::Screens) list_.drawing = [this](SDL_FRect b) { // of the kind of game whose row is chosen
+        const auto r = rows();
+        screens_drawing(a_, screens(list_.sel >= 0 && list_.sel < int(r.size()) && r[size_t(list_.sel)].group == "Two-screen games"), b);
+    };
     const int hit = list_.frame(a_, title, note_, false, rows(), way);
     if (hit >= 0) act(hit, way);
     else a_.clicked = false;

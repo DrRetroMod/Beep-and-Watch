@@ -38,7 +38,7 @@ void LibraryScreen::event(const SDL_Event& e) {
     }
     if (open_) {
         if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) settings_event(menu_button(e.gbutton.button, e.gbutton.which));
-        if (e.type == SDL_EVENT_MOUSE_WHEEL) list_.scroll -= e.wheel.y * 30 * a_.s;
+        if (e.type == SDL_EVENT_MOUSE_WHEEL) list_.scroll.by(-e.wheel.y * 60 * a_.s);
         if (e.type == SDL_EVENT_KEY_DOWN) switch (e.key.scancode) {
         case SDL_SCANCODE_UP: settings_event(SDL_GAMEPAD_BUTTON_DPAD_UP); break;
         case SDL_SCANCODE_DOWN: case SDL_SCANCODE_TAB: settings_event(SDL_GAMEPAD_BUTTON_DPAD_DOWN); break;
@@ -63,23 +63,15 @@ void LibraryScreen::event(const SDL_Event& e) {
     auto move = [&](int d) { if (count) { sel_ = std::clamp(sel_ + d, 0, count - 1); reveal_ = true; } };
     auto open = [&] { if (a_.games.empty()) { if (!a_.scanning) open_folder_dialog(a_); return; } const auto v = visible(); if (sel_ < int(v.size())) opened = a_.games[v[sel_]].info->id; };
     switch (e.type) {
-    case SDL_EVENT_MOUSE_WHEEL: target_ -= e.wheel.y * 60 * a_.s; break;
-    case SDL_EVENT_FINGER_MOTION: {
-        const float d = e.tfinger.dy * a_.h;
-        target_ -= d; scroll_ = target_;
-        fling_ = fling_ * .4f - d * .6f;
-        if (std::abs(fling_) > 3 * a_.s) aim_.clear(); // scrolling
-        break;
-    }
+    case SDL_EVENT_MOUSE_WHEEL: scroll_.by(-e.wheel.y * 60 * a_.s); break;
+    case SDL_EVENT_FINGER_MOTION: if (a_.drags[0].far) aim_.clear(); break; // scrolling
     case SDL_EVENT_FINGER_DOWN:
-        fling_ = 0; target_ = scroll_;
         by_finger_ = true;
         aim_.clear();
-        for (auto& [box, id] : cards_) if (const SDL_FPoint p{e.tfinger.x * a_.w, e.tfinger.y * a_.h}; SDL_PointInRectFloat(&p, &box)) aim_ = id;
+        if (!scroll_.moving()) for (auto& [box, id] : cards_) if (const SDL_FPoint p{e.tfinger.x * a_.w, e.tfinger.y * a_.h}; SDL_PointInRectFloat(&p, &box)) aim_ = id;
         break;
-    case SDL_EVENT_FINGER_UP: target_ += fling_ * 10; fling_ = 0; break;
     case SDL_EVENT_TEXT_INPUT:
-        if (e.text.text[0] != ' ' || !search_.empty()) { search_ += e.text.text; sel_ = 0; target_ = 0; }
+        if (e.text.text[0] != ' ' || !search_.empty()) { search_ += e.text.text; sel_ = 0; scroll_.to(0); }
         break;
     case SDL_EVENT_KEY_DOWN:
         switch (e.key.key) {
@@ -151,16 +143,16 @@ bool LibraryScreen::tick(float dt) {
     const auto list = visible();
     if (sel_ != sel_was_) by_mouse_ = by_finger_ = false;
     sel_was_ = sel_;
-    if (scroll_ != target_) aim_.clear();
+    if (scroll_.moving()) aim_.clear();
     const Entry* e = nullptr;
     if (list.empty() || settings_open() || a_.panel || a_.scanning || a_.importing || !a_.asks.empty()) {}
     else if (by_finger_) e = aim_.empty() ? nullptr : a_.entry(aim_); // a tap opens at once: it begins when the finger goes down
     else if (by_mouse_ && !hot_.empty()) e = a_.entry(hot_);
     else e = &a_.games[size_t(list[size_t(std::clamp(sel_, 0, int(list.size()) - 1))])];
     if (!e || rest_on_ != e->info->id) { if (!rest_on_.empty() || rest_ < 0) PlayScreen::forget(a_); rest_ = 0; rest_on_ = e ? e->info->id : ""; }
-    else if (scroll_ != target_ || reveal_ || a_.thumbs_busy()) { if (rest_ > 0) rest_ = 0; }
+    else if (scroll_.moving() || reveal_ || a_.thumbs_busy()) { if (rest_ > 0) rest_ = 0; }
     else if (rest_ >= 0 && (rest_ += dt) > (by_finger_ ? 0 : by_mouse_ ? .12f : .3f)) { rest_ = -1; PlayScreen::prepare(a_, *e); }
-    bool news = edit_.tick(dt) || scroll_ != target_ || reveal_ || (a_.dual() && a_.second_dirty);
+    bool news = edit_.tick(dt) || scroll_.moving() || reveal_ || (a_.dual() && a_.second_dirty);
     if (!a_.message.empty() && !a_.games.empty() && !a_.scanning && !a_.importing && (a_.message_time += dt) > 8) { a_.message.clear(); news = true; }
     return news;
 }
@@ -198,19 +190,17 @@ void LibraryScreen::library_frame(float dt) {
     const float view_h = a_.h - head, limit = std::max(0.f, rows * (ch + gap) + pad - view_h);
     if (reveal_) {
         const float top = (sel_ / cols_) * (ch + gap);
-        target_ = std::clamp(target_, top + ch + gap - view_h, top);
+        scroll_.show(top + ch + gap - view_h, top);
         reveal_ = false;
     }
-    target_ = std::clamp(target_, 0.f, limit);
-    scroll_ += (target_ - scroll_) * std::min(1.f, dt * 18);
-    if (std::abs(target_ - scroll_) < .3f) scroll_ = target_;
+    if (!settings_open()) scroll_.step(a_, head, view_h, limit, false);
 
     bool all = true;
     near_.clear();
     cards_.clear();
     std::string under;
     for (int i = 0; i < int(list.size()); i++) {
-        const SDL_FRect card{pad + (i % cols_) * (cw + gap), head + 6 * s + (i / cols_) * (ch + gap) - scroll_, cw, ch};
+        const SDL_FRect card{pad + (i % cols_) * (cw + gap), head + 6 * s + (i / cols_) * (ch + gap) - scroll_.at, cw, ch};
         const bool near = card.y < a_.h + ch && card.y + card.h > head - ch;
         auto& e = a_.games[list[i]];
         if (!near) continue;
@@ -291,7 +281,10 @@ void LibraryScreen::second_frame() {
     a_.draw_second([&] {
         auto& g = *a_.g;
         const float s = a_.s;
-        if (!e) { g.text("Beep & Watch", (a_.w - g.text_width("Beep & Watch", 40 * s, Weight::SemiBold)) / 2, a_.h / 2 - 20 * s, 40 * s, theme.ink, Weight::SemiBold); return; }
+        // After the start screen its parts appear one after the other, from the top: the picture, the controller, the name
+        const auto veil = [&](int step, SDL_FRect on) { if (const float seen = (a_.page_in - step * App::kStep) / App::kStepFade; seen < 1) g.fill(on, {theme.back.r, theme.back.g, theme.back.b, uint8_t(255 * (1 - std::max(seen, 0.f)))}); };
+        if (a_.page_in <= 0) return;
+        if (!e) { g.text("Beep & Watch", (a_.w - g.text_width("Beep & Watch", 40 * s, Weight::SemiBold)) / 2, a_.h / 2 - 20 * s, 40 * s, theme.ink, Weight::SemiBold); veil(0, {0, 0, a_.w, a_.h}); return; }
         const float least = helper_text(a_.second.dpi);
         const bool slim = id && e->error.empty(); // the name and the year on one line
         const float foot = slim ? 68 * s : 104 * s;
@@ -324,6 +317,10 @@ void LibraryScreen::second_frame() {
             SDL_RenderTexture(a_.r, e->thumb.get(), nullptr, &whole);
         }
         const float bw = 120 * s, left = 24 * s, y = a_.h - foot;
+        if (id && tw < th * 1.3f) { const float x = room.x + room.w + 9 * s; veil(0, {0, 0, x, y}); veil(1, {x, 0, a_.w - x, y}); }
+        else if (id) { const float down = room.y + room.h + 6 * s; veil(0, {0, 0, a_.w, down}); veil(1, {0, down, a_.w, y - down}); }
+        else veil(0, {0, 0, a_.w, y});
+        struct Last { std::function<void()> f; ~Last() { f(); } } last{[&] { veil(2, {0, y, a_.w, a_.h - y}); }};
         if (slim) {
             const float free = a_.w - bw - 3 * left, mid = y + 34 * s;
             const std::string year = std::to_string(e->info->year), name = e->info->title;

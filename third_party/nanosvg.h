@@ -1,3 +1,4 @@
+// Altered: this is MAME's copy of nanosvg.h, not the original (https://github.com/memononen/nanosvg).
 /*
  * Copyright (c) 2013-14 Mikko Mononen memon@inside.org
  *

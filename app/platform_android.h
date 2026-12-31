@@ -16,6 +16,6 @@ void android_leave(); // back to the app that was open before
 std::string android_name(const std::string& uri); // what its owner calls the file
 void android_install(const std::string& apk); // hands it to the system, which asks the user
 update::Reply android_get(const std::string& url, const std::string& file, int64_t limit, const std::function<bool(int64_t)>& progress);
-void second_surface(JNIEnv* env, jobject surface, float density);
+void second_surface(JNIEnv* env, jobject surface, float density, uint32_t colour); // colour: 0xRRGGBB, until the app knows its own
 } // namespace ui
 #endif

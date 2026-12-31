@@ -1,5 +1,6 @@
 #include "app.h"
 #include "splash.h"
+#include "notices.inc"
 #include "platform_android.h"
 #include "platform_ios.h"
 #include "../third_party/stb_image.h"
@@ -63,8 +64,9 @@ void App::load_settings() {
 #else
     guide[0] = true;
 #endif
-    usual[0].device = false;
-    usual[1] = {false, false, Beside::Buttons, Place::Stacked};
+    // The standard: the LCD as large as it can be with the unit around it, on two displays; the whole unit on one
+    usual[0] = {false, false, Beside::Buttons, Place::Split, true};
+    usual[1] = {false, false, Beside::Buttons, Place::Best, true};
     bool device_around = false; // up to 0.0.5: one setting for all, and only with black
     bool lcds = false, large = false, layouts_known = false;
     int layouts_since = 0;
@@ -79,7 +81,7 @@ void App::load_settings() {
         else if (k == "theme" && !mode_fixed) mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System;
         else if (k == "keys") show_keys = v == "1";
         else if (k == "touch") touch_look = v == "panels" ? TouchLook::Panels : v == "plain" ? TouchLook::Plain : TouchLook::Unit; // "large", up to 0.0.3, is now this one
-        else if (k == "swap") { int one = 0, two = -1; std::sscanf(v.c_str(), "%d %d", &one, &two); swap[0] = one != 0; swap[1] = two < 0 ? swap[0] : two != 0; }
+        else if (k == "swap") { int one = 0, two = -1; std::sscanf(v.c_str(), "%d %d", &one, &two); swap[0] = one != 0; swap[1] = swap[0]; (void)two; } // up to 0.0.7 the games with two screens had their own
         else if (k == "closeup") large = v == "1"; // up to 0.0.1
         else if (k == "onescreen") one_screen = v == "1";
         else if (k == "starts") starts = std::atoi(v.c_str());
@@ -101,8 +103,8 @@ void App::load_settings() {
             int kind = 0, device = 0, fill = 0, beside = 0, place = int(Place::Split), around = 0;
             if (std::sscanf(v.c_str(), "%63[^/]/%d %d %d %d %d %d", id, &kind, &device, &fill, &beside, &place, &around) < 5 || kind < 0 || kind > 3 || beside < 0 || beside > 3 || (beside == 3 && device && layouts_since < 5)) continue;
             if (beside == 0) beside = int(Beside::Buttons); // up to 0.0.3: a display full of button names
-            if (kind != 1 || device || (fill && layouts_since < 5) || place < 0 || place > 3) place = int(Place::Split);
-            const Layout l{device != 0, fill != 0, Beside(beside), Place(place) == Place::Best ? Place::Stacked : Place(place), around != 0};
+            if (kind != 1 || (device && layouts_since < 7) || (fill && layouts_since < 5) || place < 0 || place > 3) place = int(Place::Split);
+            const Layout l{device != 0, fill != 0, Beside(beside), Place(place) == Place::Best && (layouts_since < 7 || std::string(id) != "*") ? Place::Stacked : Place(place), around != 0};
             if (std::string(id) == "*") usual[kind] = l; else layouts[id + ("/" + std::to_string(kind))] = l;
             layouts_known = true;
         }
@@ -111,21 +113,60 @@ void App::load_settings() {
         else if (k == "view") { const auto p = v.find(' '); if (p != std::string::npos) views[v.substr(0, p)] = v.substr(p + 1); }
     }
     if (!layouts_known) { // what was chosen in 0.0.1
-        if (lcds) { for (int i : {2, 3}) usual[i].device = false; usual[1] = {false, false, Beside::Buttons, Place::Split}; }
-        if (large) usual[1] = {false, true, Beside::Buttons, Place::Split};
+        if (lcds) { for (int i : {2, 3}) usual[i].device = false; usual[1].place = Place::Split; }
+        if (large) usual[1].fill = true, usual[1].place = Place::Split;
 #ifndef GW_MOBILE
         guide[0] = show_keys;
 #endif
     } else if (layouts_since < 4 && usual[1] == Layout{true, false, Beside::Buttons, Place::Split}) usual[1].place = Place::Stacked, usual[1].device = false; // the standard until 0.0.3 was written down too
-    if (layouts_since < 6) { // the device around both screens of two is new, and the standard
+    if (layouts_known && layouts_since < 6) { // the device around both screens of two is new, and the standard
         for (int i : {1, 3}) usual[i].around = !usual[i].device;
         for (auto& [who, l] : layouts) if (const auto* g = gw::find_game(who.substr(0, who.size() - 2)); g && g->screen_count > 1) l.around = !l.device;
     }
-    if (layouts_since < 5 && black && device_around) {
+    if (layouts_known && layouts_since < 5 && black && device_around) {
         const auto put = [](Layout& l) { l.around = !l.device; };
         for (int i : {0, 2}) put(usual[i]);
         for (auto& [who, l] : layouts) if (who.back() == '0' || who.back() == '2') put(l);
     }
+    if (layouts_known && layouts_since < 7) { // games with two screens had choices of their own for all this
+        const Layout one{false, false, Beside::Buttons, Place::Split}, two{false, false, Beside::Buttons, Place::Stacked, true}; // the standards then
+        if (usual[1] == two) usual[1].place = Place::Best;
+        if (usual[0] == one) usual[0].around = true;
+        set_usual(0, usual[0]);
+        set_usual(2, usual[2]);
+    }
+}
+
+void App::set_usual(int kind, const Layout& l) {
+    const bool open = usual[kind].place == Place::Best && l.place == best_place(); // still not chosen
+    usual[kind] = l;
+    if (open) usual[kind].place = Place::Best;
+    auto& other = usual[kind ^ 1];
+    other.device = l.device;
+    other.around = l.around;
+    other.beside = l.beside;
+}
+
+App::Place App::best_place() const {
+    if (held_place != Place::Best) return held_place;
+    if (has_pad()) return Place::Split;
+#ifdef GW_MOBILE
+    return SDL_HasKeyboard() ? Place::Split : Place::Stacked;
+#else
+    return as_touch ? Place::Stacked : Place::Split;
+#endif
+}
+
+App::Layout App::usual_for(int kind) const {
+    auto l = usual[kind];
+    if (l.place == Place::Best) l.place = best_place();
+    return l;
+}
+
+int App::own_layouts() const {
+    int n = 0;
+    for (auto& [who, l] : layouts) n += (who.back() < '2') == dual();
+    return n;
 }
 
 void App::save_settings() {
@@ -143,7 +184,7 @@ void App::save_settings() {
     for (auto& n : start_shown) f << "buttons_shown " << n << "\n";
     for (auto& [id, l] : all_letters()) f << "letters " << id << ' ' << l << "\n";
     const auto put = [&](const std::string& who, const Layout& l) { f << "layout " << who << ' ' << int(l.device) << ' ' << int(l.fill) << ' ' << int(l.beside) << ' ' << int(l.place) << ' ' << int(l.around) << "\n"; };
-    f << "layouts 6\n";
+    f << "layouts 7\n";
     for (int i = 0; i < 4; i++) put("*/" + std::to_string(i), usual[i]);
     for (auto& [who, l] : layouts) put(who, l);
     for (auto& [g, n] : players) f << "players " << g << ' ' << n << "\n";
@@ -424,11 +465,33 @@ void App::art_panel(const Entry* playing) {
     open_panel(std::move(p));
 }
 
+// A long text, its lines put together for one width
+struct Reading { Scroller scroll; float width = 0; std::vector<std::pair<std::string, bool>> lines; };
+
 bool App::panel_event(const SDL_Event& e) {
     if (!panel) return false;
     const int n = int(panel->choices.size());
     const auto move = [&](int d) { panel->sel = (panel->sel + d + n) % n; second_dirty = true; };
     const auto pick = [&](int i) { const auto f = panel->choices[i].second; panel.reset(); second_dirty = true; f(); };
+    if (!panel->text.empty()) { // up and down, left and right are for reading
+        const auto read = [&](float by) { reading->scroll.by(by); redraw(); second_dirty = true; return true; };
+        const float line = 66 * s, sheet = h * .6f;
+        if (e.type == SDL_EVENT_MOUSE_WHEEL) return read(-e.wheel.y * 60 * s);
+        if (e.type == SDL_EVENT_KEY_DOWN) switch (e.key.scancode) {
+        case SDL_SCANCODE_UP: return read(-line);
+        case SDL_SCANCODE_DOWN: return read(line);
+        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_PAGEUP: return read(-sheet);
+        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_PAGEDOWN: return read(sheet);
+        default: break;
+        }
+        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) switch (menu_button(e.gbutton.button, e.gbutton.which)) {
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: return read(-line);
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return read(line);
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return read(-sheet);
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return read(sheet);
+        default: break;
+        }
+    }
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN:
         switch (e.key.scancode) {
@@ -461,6 +524,7 @@ void App::with_panel(const std::function<void()>& draw) {
     clicked = c; pressed = p; mx = x; my = y;
     if (!panel) return;
     g->fill({0, 0, w, h}, {theme.back.r, theme.back.g, theme.back.b, 170});
+    if (!panel->text.empty()) { read_panel(); return; }
     const float bw = std::min(460 * s, w - 32 * s), inner = bw - 48 * s, size = 16 * s, row = std::min(46 * s, (h - 100 * s) / panel->choices.size()); // a small window: closer together
     std::vector<std::string> lines;
     for (auto& text : panel->lines) {
@@ -489,6 +553,66 @@ void App::with_panel(const std::function<void()>& draw) {
     for (int i = 0; i < int(panel->choices.size()); i++, ty += row)
         if (button({b.x + 24 * s, ty, inner, row - 8 * s}, g->fit(panel->choices[i].first, 15 * s, inner - 16 * s, Weight::SemiBold), i == panel->sel)) hit = i;
     if (hit >= 0) { const auto f = panel->choices[hit].second; panel.reset(); clicked = false; second_dirty = true; f(); }
+}
+
+void App::licences() {
+    const auto all = [](const unsigned char* p, size_t n) { return std::string(reinterpret_cast<const char*>(p), n); };
+    Panel p{"Licences", {}, {{"Close", [] {}}}};
+    p.text = all(kLicence, sizeof kLicence) + "\n" + all(kNotices, sizeof kNotices);
+    reading = std::make_shared<Reading>();
+    open_panel(std::move(p));
+}
+
+void App::read_panel() {
+    const float bw = std::min(640 * s, w - 24 * s), bh = h - 24 * s, in = 24 * s, inner = bw - 2 * in, size = 14 * s, row = 19 * s;
+    const SDL_FRect b{(w - bw) / 2, 12 * s, bw, bh};
+    if (reading->lines.empty() || reading->width != inner) { // put together once: the files are broken into lines for a wide page
+        reading->width = inner;
+        reading->lines.clear();
+        std::istringstream in_text(panel->text);
+        std::string part;
+        const auto put = [&](std::string t, bool title) {
+            t.erase(std::remove(t.begin(), t.end(), '`'), t.end());
+            std::string line;
+            std::istringstream words(t);
+            for (std::string word; words >> word;) {
+                if (!line.empty() && g->text_width(line + " " + word, title ? size * 1.2f : size, title ? Weight::SemiBold : Weight::Medium) > inner) { reading->lines.push_back({line, title}); line.clear(); }
+                line += (line.empty() ? "" : " ") + word;
+                while (g->text_width(line, size) > inner && line.size() > 8) { // a long address: goes on in the next line, whole
+                    size_t n = line.size() - 1;
+                    while (n > 1 && (g->text_width(line.substr(0, n), size) > inner || (line[n] & 0xc0) == 0x80)) n--;
+                    reading->lines.push_back({line.substr(0, n), title});
+                    line.erase(0, n);
+                }
+            }
+            if (!line.empty()) reading->lines.push_back({line, title});
+        };
+        const auto end = [&] { if (!part.empty()) put(part, false); part.clear(); };
+        for (std::string line; std::getline(in_text, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const auto first = line.find_first_not_of(' ');
+            if (first == std::string::npos) { end(); if (!reading->lines.empty() && !reading->lines.back().first.empty()) reading->lines.push_back({"", false}); continue; }
+            if (line[0] == '#') { end(); put(line.substr(line.find_first_not_of("# ")), true); continue; }
+            const std::string t = line.substr(first);
+            if (t.rfind("Copyright", 0) == 0 || t.rfind("- ", 0) == 0 || t.rfind("All rights reserved.", 0) == 0 || (t.size() > 2 && t[0] >= '0' && t[0] <= '9' && t[1] == '.')) end();
+            part += (part.empty() ? "" : " ") + t;
+        }
+        end();
+    }
+    covers(panel->id, b);
+    g->outline(b, 12 * s, std::max(1.f, 1.5f * s), theme.ink, theme.raised);
+    g->text(panel->title, b.x + in, b.y + 20 * s, 22 * s, theme.ink, Weight::SemiBold);
+    const float top = b.y + 58 * s, view = bh - 58 * s - 62 * s, all = float(reading->lines.size()) * row;
+    reading->scroll.step(*this, top, view, all - view);
+    const SDL_Rect clip{int(b.x), int(top), int(bw), int(view)};
+    SDL_SetRenderClipRect(r, &clip);
+    for (size_t i = size_t(std::max(0.f, reading->scroll.at / row)); i < reading->lines.size() && float(i) * row - reading->scroll.at < view; i++) {
+        const auto& [t, title] = reading->lines[i];
+        g->text(t, b.x + in, top + float(i) * row - reading->scroll.at, title ? size * 1.2f : size, theme.ink, title ? Weight::SemiBold : Weight::Medium);
+    }
+    SDL_SetRenderClipRect(r, nullptr);
+    if (all > view) { const float bar = std::max(20 * s, view * view / all); g->round({b.x + bw - 10 * s, top + reading->scroll.at / (all - view) * (view - bar), 3 * s, bar}, 1.5f * s, theme.soft); }
+    if (button({b.x + in, b.y + bh - 50 * s, inner, 38 * s}, panel->choices[0].first, true)) { const auto f = panel->choices[0].second; panel.reset(); clicked = false; second_dirty = true; f(); }
 }
 
 void App::toast() {
@@ -708,6 +832,7 @@ bool App::button(const SDL_FRect& b, const std::string& label, bool on, float hi
 void App::apply_mode() {
     const bool dark = mode == Mode::Dark || (mode == Mode::System && SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK);
     theme = dark ? kDark : kLight;
+    second_colour(theme.back.r, theme.back.g, theme.back.b);
     second_dirty = true;
 }
 
@@ -790,17 +915,75 @@ void App::settle() {
     if (lead_[drawing] < 0 || counts(lead_[drawing])) return;
     if (lead_[drawing] > 0) mx = my = -1;
     pressed = false;
+    drags[drawing].down = false;
     lead_[drawing] = -1;
     outside_[drawing] = 0;
 }
 
-void App::touch(int id, int phase, float x, float y, int of) {
+void App::drag(int phase, float x, float y, int of, uint64_t at, bool mouse) {
+    auto& d = drags[drawing];
+    if (!at) at = SDL_GetTicksNS();
+    if (phase == 0) { d = {d.number + 1, of, true, false, mouse, x, y, y, 0, {{at, y}}}; return; }
+    if (!d.down || d.mouse != mouse) return;
+    d.now = y;
+    d.far |= std::abs(x - d.x) + std::abs(y - d.y) >= 14 * s;
+    d.way.push_back({std::max(at, d.way.back().first), y});
+    if (phase != 2) { if (d.way.size() > 400) d.way.erase(d.way.begin(), d.way.begin() + 200); return; }
+    d.down = false;
+    if (!mouse && of != d.page) { d.far = true; return; } // taken away by the system, or its page is gone: nothing comes of it
+    // how far it came in the last 80 ms: nothing, if it rested
+    const uint64_t end = d.way.back().first, begin = end > 80000000 ? end - 80000000 : 0;
+    size_t i = d.way.size() - 1;
+    while (i > 0 && d.way[i - 1].first >= begin) i--;
+    float y0 = d.way[i].second;
+    uint64_t t0 = d.way[i].first;
+    if (i > 0) { const auto& [t, was] = d.way[i - 1]; y0 = was + (y0 - was) * float(begin - t) / float(std::max<uint64_t>(1, t0 - t)); t0 = begin; }
+    const float took = std::max(.01f, (end - t0) / 1e9f), v = (y - y0) / took;
+    d.speed = mouse || !d.far || std::abs(v) < 60 * s ? 0 : std::clamp(v, -6000 * s, 6000 * s);
+}
+
+void Scroller::step(App& a, float top, float view, float most, bool mouse) {
+    const auto& d = a.drags[a.drawing];
+    const uint64_t now = SDL_GetTicksNS();
+    const float dt = last_ ? std::min((now - last_) / 1e9f, .1f) : 0;
+    last_ = now;
+    if (d.number != press_) {
+        press_ = d.number;
+        held_ = d.page == a.page() && d.y > top && d.y < top + view && (mouse || !d.mouse);
+        caught_ = held_ && moving();
+        if (held_) { from_ = at; speed_ = 0; goal_ = -1; }
+    }
+    if (caught_ && a.clicked) a.clicked = false; // that touch only stopped the list
+    if (held_) {
+        at = from_ - (d.now - d.y);
+        if (!d.down) { held_ = false; speed_ = d.page == a.page() ? -d.speed : 0; }
+    } else if (goal_ >= 0) {
+        goal_ = std::min(goal_, std::max(0.f, most));
+        at += (goal_ - at) * (1 - std::exp(-dt * 18));
+        if (std::abs(goal_ - at) < .3f) { at = goal_; goal_ = -1; }
+    } else if (speed_ != 0) {
+        constexpr float kSlow = .35f; // seconds
+        const float left = std::exp(-dt / kSlow);
+        at += speed_ * kSlow * (1 - left);
+        speed_ *= left;
+        if (std::abs(speed_) < 14 * a.s) speed_ = 0;
+    }
+    const float in = std::clamp(at, 0.f, std::max(0.f, most));
+    if (in != at) { at = in; speed_ = 0; }
+    if (moving()) { a.redraw(); if (a.drawing == 1) a.second_dirty = true; }
+}
+
+void App::touch(int id, int phase, float x, float y, int of, uint64_t at) {
     const bool good = of == page();
+    if (phase == 0 ? good : lead_[drawing] == id) drag(phase, good ? x : drags[drawing].x, good ? y : drags[drawing].now, of, at, false);
     if (phase == 0) {
         if (!good) return;
         lead_[drawing] = id;
         mx = touch_x = x; my = touch_y = y;
         pressed = true;
+        if (!at) at = SDL_GetTicksNS();
+        const auto& u = up_[drawing]; // a finger that bounces is still the same tap: nobody taps twice this fast
+        bounced_[drawing] = u.at && at - u.at < 75000000 && std::abs(x - u.x) + std::abs(y - u.y) < 24 * s;
         press_begins();
         return;
     }
@@ -811,7 +994,8 @@ void App::touch(int id, int phase, float x, float y, int of) {
     pressed = false;
     if (!good) { outside_[drawing] = 0; return; }
     // a tap, not the end of a scroll
-    if (std::abs(x - touch_x) + std::abs(y - touch_y) < 14 * s) { clicked = true; click_page_ = of; }
+    if (!drags[drawing].far && !bounced_[drawing]) { clicked = true; click_page_ = of; }
+    up_[drawing] = {of, x, y, at ? at : SDL_GetTicksNS()};
     press_ends();
 }
 
@@ -858,9 +1042,10 @@ bool App::has_pad() const {
 void App::poll_second() {
     const SecondInfo now = second_info();
     if (now.generation != second.generation) { second_dirty = true; redraw(); } // also when it is gone
+    if (now.w > 0 && second.w <= 0 && page_in >= kPageIn) page_in = 0; // it came later
     second = now;
     second_events = second_touches();
-    for (auto& t : second_events) t.page = arrives(1, 600 + t.id, t.phase, t.x, t.y);
+    for (auto& t : second_events) { t.page = arrives(1, 600 + t.id, t.phase, t.x, t.y); if ((t.phase == 2 && t.x < 0 && t.y < 0) || page_in < kPageIn) t.page = -1; } // cancelled, or nothing to be seen there yet
     if (!second_events.empty()) second_dirty = true;
     if (second.w > 0 && one_screen) { // plain, once
         second_events.clear();
@@ -886,7 +1071,7 @@ void App::draw_second(const std::function<void()>& draw) {
     mx = px; my = py; touch_x = tx; touch_y = ty; pressed = down; clicked = false;
     drawing = 1;
     bool ended = false;
-    for (auto& t : second_events) { touch(600 + t.id, t.phase, t.x, t.y, t.page); ended |= t.phase == 2; }
+    for (auto& t : second_events) { touch(600 + t.id, t.phase, t.x, t.y, t.page, t.at); ended |= t.phase == 2; }
     ended &= lead_[1] < 0;
     if (lead_[1] >= 0) settle(); // its page may have gone since
     if (lead_[1] < 0 && !ended) { mx = my = -1; pressed = false; }

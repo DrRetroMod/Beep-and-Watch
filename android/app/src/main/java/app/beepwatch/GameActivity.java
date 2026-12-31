@@ -35,7 +35,7 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
     private boolean started;
 
     static native void nativeInit();
-    static native void nativeSecond(Surface surface, float density);
+    static native void nativeSecond(Surface surface, float density, int colour);
     static native void nativeSizes(int w0, int h0, float x0, float y0, float s0, int w1, int h1, float x1, float y1, float s1, String model);
     static native void nativeTouch(int phase, int id, float x, float y);
     static native boolean nativeProgress(long got);
@@ -183,12 +183,15 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
             view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            // Plain from its very first moment, in the colour of the start screen
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(GameActivity.this.getColor(R.color.back)));
+            getWindow().setWindowAnimations(0);
             setContentView(view);
         }
 
         @Override public void surfaceCreated(SurfaceHolder h) { }
-        @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int hgt) { nativeSecond(h.getSurface(), getResources().getDisplayMetrics().density); }
-        @Override public void surfaceDestroyed(SurfaceHolder h) { nativeSecond(null, 1); }
+        @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int hgt) { nativeSecond(h.getSurface(), getResources().getDisplayMetrics().density, GameActivity.this.getColor(R.color.back)); }
+        @Override public void surfaceDestroyed(SurfaceHolder h) { nativeSecond(null, 1, 0); }
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent e) {

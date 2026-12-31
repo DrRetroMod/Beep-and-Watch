@@ -1,4 +1,4 @@
-// The page "Screen layout": everything about where the picture goes, for one game and, in the library, for all of a kind.
+// The page "Screens & touch": where the picture goes and what is there to touch, for one game and, in the library, for all.
 #include "app.h"
 #include <algorithm>
 #include <cmath>
@@ -11,63 +11,106 @@ using P = App::Place;
 // Two screens above each other on two displays have places to go to; everything else is one picture.
 static bool folds(const Screens& p) { return p.kind == 1; }
 
-// What the game's own display can show, in the order of the menu and of the button for the next layout. What the rows
-// below say is kept, also while it does not apply.
+struct Picture { bool device, around; };
+static std::vector<Picture> pictures(const Screens& p) { // what the game's own display can show of it
+    if (!p.framed) return {{false, p.now.around}, {true, p.now.around}}; // between buttons to touch
+    return {{false, false}, {false, true}, {true, false}};
+}
+static bool same(const Screens& p, const App::Layout& l, Picture x) { return l.device == x.device && (l.device || !p.framed || l.around == x.around); }
+static std::string picture_name(const Screens& p, const App::Layout& l) { return l.device ? "Whole device" : l.around && p.framed ? "Full screen with device" : "Full screen"; }
+
+static std::vector<P> places(const App::Layout& l) { return l.device ? std::vector<P>{P::Split, P::Stacked} : std::vector<P>{P::Split, P::Stacked, P::Side}; } // the open unit is as it is
+static std::string place_name(P x, bool swapped) { return x == P::Split ? "One on each" : std::string(x == P::Side ? "Side by side " : "Both ") + (swapped ? "at the bottom" : "on top"); }
+
+// All of it, in the order of the button for the next layout: every picture in one place, then in the next.
 std::vector<App::Layout> game_layouts(const Screens& p) {
     std::vector<App::Layout> r;
-    const auto add = [&](bool device, bool around, P place) { auto l = p.now; l.device = device; l.around = around; l.place = place; r.push_back(l); };
-    if (folds(p)) { for (P x : {P::Stacked, P::Side, P::Split}) for (bool around : {false, true}) add(false, around, x); add(true, p.now.around, P::Split); return r; }
-    if (!p.framed) { add(false, p.now.around, P::Split); add(true, p.now.around, P::Split); return r; } // between buttons to touch
-    add(false, false, P::Split); add(false, true, P::Split); add(true, false, P::Split);
+    const auto add = [&](Picture x, P place) { auto l = p.now; l.device = x.device; l.around = x.around; l.place = place; r.push_back(l); };
+    if (!folds(p)) { for (auto x : pictures(p)) add(x, P::Split); return r; }
+    for (P place : {P::Split, P::Stacked, P::Side}) for (auto x : pictures(p)) if (!x.device || place != P::Side) add(x, place);
     return r;
 }
 
 std::string game_name(const Screens& p, const App::Layout& l) {
-    if (l.device) return "Whole device";
-    if (!folds(p)) return l.around && p.framed ? "Full screen with device" : "Full screen";
-    const std::string with = l.around ? ", with device" : "";
-    if (l.place == P::Split) return "One on each screen" + with;
-    return std::string(l.place == P::Side ? "Side by side " : "Both ") + (p.swapped ? "at the bottom" : "on top") + with;
+    if (!folds(p)) return picture_name(p, l);
+    return place_name(l.place, p.swapped) + (l.device ? ", whole device" : l.around ? ", with device" : "");
 }
 
 static const char* beside_name(B b) { return b == B::Buttons ? "Touch buttons" : b == B::Device ? "Whole device" : "Nothing"; }
 
-// The other display does not show the device a second time; the choice comes back when the first shows the screen again.
+// The other display does not show the device a second time, and the open unit has its screens where they are; the choices come
+// back when the first shows the screens alone again.
 App::Layout shown_layout(App::Layout l) {
     if (l.device && l.beside == B::Device) l.beside = B::Buttons;
+    if (l.device && l.place == P::Side) l.place = P::Stacked;
     return l;
 }
 
 void next_game_layout(Screens& p, int way) {
     const auto all = game_layouts(p);
-    const std::string now = game_name(p, p.now);
+    const std::string now = game_name(p, shown_layout(p.now));
     const int n = int(all.size());
     for (int i = 0; i < n; i++) if (game_name(p, all[size_t(i)]) == now) { p.now = all[size_t((i + n + way) % n)]; return; }
 }
 
-void screens_rows(App& a, std::vector<Row>& r, const Screens& p, const std::function<void()>& swap) {
+// touch: there have to be buttons to touch besides the picture.
+TouchRows touch_rows([[maybe_unused]] const App& a, const Screens& p, bool touch) {
     const auto l = shown_layout(p.now);
-    const Icon upper = Icon::Upper, lower = Icon::Lower;
-    const Row game{p.kind >= 2 ? Icon::OneScreen : folds(p) ? Icon::TwoScreens : p.swapped ? lower : upper, p.kind >= 2 ? "Screen" : folds(p) ? "Game screens" : p.swapped ? "Bottom screen" : "Top screen", game_name(p, l), [p](int way) { auto q = p; next_game_layout(q, way); p.set(q.now); }, Row::Turn, "", {}};
-    if (p.kind == 0) { // called by where they really are
-        const Row other{p.swapped ? upper : lower, p.swapped ? "Top screen" : "Bottom screen", beside_name(l.beside), [p, l](int way) {
-            std::vector<B> to{B::Buttons, B::Device, B::Nothing};
-            if (l.device) to.erase(to.begin() + 1);
-            const int n = int(to.size()), i = int(std::find(to.begin(), to.end(), l.beside) - to.begin());
-            auto next = p.now;
-            next.beside = to[size_t((i + n + way) % n)];
-            p.set(next);
-        }, Row::Turn, "", {}};
-        if (p.swapped) { r.push_back(other); r.push_back(game); } else { r.push_back(game); r.push_back(other); }
-    } else r.push_back(game);
-    if (folds(p) && l.place == P::Split) {
-        r.push_back({Icon::Match, "Game size", l.fill ? "As large as possible" : "Same on both screens", [p](int) { auto next = p.now; next.fill = !next.fill; p.set(next); }, Row::Turn, "", {}});
-        if (!l.fill) r.push_back({Icon::Match, "Bottom screen size", std::to_string(int(std::lround(a.match * 100))) + "%", [&a](int way) { a.match = std::clamp(std::round(a.match * 100 + way) / 100, .7f, 1.4f); a.second_dirty = true; a.redraw(); }, Row::Steps, "", {}});
-    }
-    r.push_back({Icon::Around, "Background colour", a.black ? "Black" : "Same as menus", [&a](int) { a.black = !a.black; a.second_dirty = true; a.redraw(); }, Row::Turn, "", {}});
+    const bool half = p.in_split(), two = p.kind < 2, buttons = two && !half && l.beside == B::Buttons, nothing = two && !half && l.beside == B::Nothing;
+    TouchRows r;
+    r.style = buttons || touch || (half && !l.device); // there the rest of the lower display is the face of the unit too
+#ifdef GW_MOBILE
+    r.show = !buttons && !nothing;
+    const bool face = half && !l.device;
+#else
+    const bool face = half && !l.device && a.last_pad;
+#endif
+    r.names = !buttons && !nothing && !touch && !face;
+    return r;
+}
+
+template <class T, class F> static T turned(const std::vector<T>& all, const F& is, int way) {
+    const int n = int(all.size()), i = int(std::find_if(all.begin(), all.end(), is) - all.begin());
+    return all[size_t((i + n + way) % n)];
+}
+
+void screens_rows(App& a, std::vector<Row>& r, const Screens& p, const Screens* two, TouchRows touch, const std::function<void()>& swap, const std::vector<Row>& more) {
+    const auto l = shown_layout(p.now);
+    const auto shown = [&a] { a.second_dirty = true; a.redraw(); };
+    const std::string picture = "Game picture", folded = "Two-screen games", controls = "Touch controls", device = "Device";
+    r.push_back({p.kind >= 2 ? Icon::OneScreen : p.swapped ? Icon::Lower : Icon::Upper, "Picture", picture_name(p, l), [p, l](int way) {
+        const auto x = turned(pictures(p), [&](Picture x) { return same(p, l, x); }, way);
+        auto next = p.now;
+        next.device = x.device;
+        next.around = x.around;
+        p.set(next);
+    }, Row::Turn, picture, {}});
+    for (auto& m : more) { r.push_back(m); r.back().group = picture; }
+    r.push_back({Icon::Around, "Background colour", a.black ? "Black" : "Same as menus", [&a, shown](int) { a.black = !a.black; shown(); }, Row::Turn, picture, {}});
     r.push_back(unlit_row(a));
-    if (a.dual()) r.push_back({Icon::Swap, "Swap screens", p.swapped ? "On" : "Off", [swap](int) { swap(); }, Row::Turn, "", {}});
-    if (a.second.w > 0) { auto both = displays_row(a); both.group.clear(); r.push_back(both); }
+    r.back().group = picture;
+    if (two && folds(*two)) {
+        const auto f = *two;
+        const auto fl = shown_layout(f.now);
+        r.push_back({Icon::TwoScreens, "Screens", place_name(fl.place, f.swapped), [f, fl](int way) { auto next = f.now; next.place = turned(places(fl), [&](P x) { return x == fl.place; }, way); f.set(next); }, Row::Turn, folded, {}});
+        if (fl.place == P::Split) {
+            r.push_back({Icon::Match, "Game size", fl.fill ? "As large as possible" : "Same on both screens", [f](int) { auto next = f.now; next.fill = !next.fill; f.set(next); }, Row::Turn, folded, {}});
+            if (!fl.fill) r.push_back({Icon::Match, "Bottom screen size", std::to_string(int(std::lround(a.match * 100))) + "%", [&a, shown](int way) { a.match = std::clamp(std::round(a.match * 100 + way) / 100, .7f, 1.4f); shown(); }, Row::Steps, folded, {}});
+        }
+    }
+    if (p.kind < 2 && !p.in_split()) r.push_back({p.swapped ? Icon::Upper : Icon::Lower, p.swapped ? "Top screen" : "Bottom screen", beside_name(l.beside), [p, l](int way) { // called by where it really is
+        std::vector<B> to{B::Buttons, B::Device, B::Nothing};
+        if (l.device) to.erase(to.begin() + 1);
+        auto next = p.now;
+        next.beside = turned(to, [&](B x) { return x == l.beside; }, way);
+        p.set(next);
+    }, Row::Turn, controls, {}});
+    const auto add = [&](Row row, const std::string& group) { row.group = group; r.push_back(std::move(row)); };
+    if (touch.style) add(style_row(a), controls);
+    if (touch.show) add(touch_row(a), controls);
+    if (touch.names) add(hints_row(a), controls);
+    if (a.dual()) add({Icon::Swap, "Swap screens", p.swapped ? "On" : "Off", [swap](int) { swap(); }, Row::Turn, "", {}}, device);
+    if (a.second.w > 0) add(displays_row(a), device);
 }
 
 // The displays as they are, above each other, and what is on them.
@@ -142,7 +185,7 @@ void screens_drawing(App& a, const Screens& p, SDL_FRect area) {
     }
     if (!two) return;
     const auto& other = d[1 - on];
-    const B beside = folds(p) ? B::Buttons : l.beside;
+    const B beside = l.beside;
     if (beside == B::Device) unit(other, .94f);
     if (beside == B::Buttons) { // the face of the unit with its buttons, as large as the display
         g.fill(other, body);

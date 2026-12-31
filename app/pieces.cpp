@@ -55,7 +55,7 @@ bool PlayScreen::face(SDL_FRect area, bool buttons, bool sides, const std::vecto
     w.holes = holes;
     w.keep = keep;
     w.two = two_ > 1;
-    w.hinge = kind() == 1 && layout().place == App::Place::Split && holes.size() == 1 && keep.empty();
+    w.hinge = split() && holes.size() == 1 && keep.empty();
     std::string key = std::to_string(w.mm) + std::to_string(buttons) + std::to_string(sides) + std::to_string(layout().device) + std::to_string(w.two) + std::to_string(w.hinge);
     const auto add = [&](const SDL_FRect& b) { for (float f : {b.x, b.y, b.w, b.h}) key += " " + std::to_string(int(std::lround(f))); };
     add(w.area);
@@ -232,7 +232,7 @@ std::vector<PlayScreen::Piece> PlayScreen::place_pieces(SDL_FRect& area, bool pa
 // The pieces in the look that was chosen, or in the next simpler one that fits. Returns whether there are any; otherwise there are plain buttons.
 bool PlayScreen::pieces(SDL_FRect& a, bool sides) {
     if (shown_.style == App::TouchLook::Plain) return false;
-    const bool own_display = kind() == 0 && !unit_below(); // the second display is there for them alone
+    const bool own_display = kind() < 2 && !split() && !unit_below(); // the second display is there for them alone
     const auto place = [&] {
         std::vector<Piece> r;
         if (shown_.style == App::TouchLook::Panels) r = place_pieces(a, true, !own_display, sides);
@@ -297,7 +297,7 @@ std::string PlayScreen::held_test() {
     for (auto& h : face_->hits) {
         const auto down = picture(h.input);
         if (up.empty() || down.size() != up.size()) return "PROBLEM: no pictures";
-        float size = 5;
+        float size = std::max(5.f, std::min(h.box.w, h.box.h) / mm); // Alarm is a button like Game A on some units
         for (auto& s : face_->sizes) if (s.input == h.input) size = s.w;
         float x = h.box.x + h.box.w / 2, y = h.box.y + h.box.h / 2;
         for (auto& s : face_->sizes) if (s.input == h.input && s.at.x >= 0) { x = s.at.x; y = s.at.y; }
@@ -360,7 +360,7 @@ std::string PlayScreen::touch_test() {
             at.push_back(p);
         }
         if (at.empty() && look == "face" && Face::rounds_game(info) && two_ < 2 && info.inputs[i].player == 1) continue; // one player: controller 2 can only pause
-        if (at.empty() && look == "face" && kind() == 1 && layout().place == App::Place::Split && (info.inputs[i].action == Action::Alarm || info.inputs[i].action == Action::Acl)) continue; // left out there: they are in the menu
+        if (at.empty() && look == "face" && split() && (info.inputs[i].action == Action::Alarm || info.inputs[i].action == Action::Acl)) continue; // left out there: they are in the menu
         if (at.empty()) { bad += " [" + name + " missing]"; continue; }
         for (auto& p : at) {
             pointer(id, p.x, p.y, true, true);

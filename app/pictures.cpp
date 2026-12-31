@@ -4,6 +4,7 @@
 #include "app.h"
 #include "../third_party/stb_image.h"
 #include "../third_party/stb_image_write.h"
+#include <array>
 #include <atomic>
 #include <algorithm>
 #include <cmath>
@@ -139,6 +140,7 @@ PlayScreen::Look PlayScreen::look_now() const {
     l.style = a_.touch_look;
     l.touch[0] = touch_now(false);
     l.touch[1] = touch_now(true);
+    if (l.kind < 2 && !(l.kind == 1 && l.layout.place == App::Place::Split) && l.layout.beside == App::Beside::Nothing && a_.has_pad()) l.touch[0] = l.touch[1] = false; // chosen to stay empty
     l.pad = a_.last_pad != 0;
     l.names = a_.guide[l.kind < 2];
     const auto* e = a_.entry(game_.info->id);
@@ -274,6 +276,9 @@ struct PlayScreen::Ahead {
     std::atomic<bool> stop{false};
     std::shared_ptr<Loaded> got;   // there when all is read
     std::function<void()> ready;   // the game was opened meanwhile, and waits for it
+    std::string art;               // of the name
+    std::shared_ptr<Flat> name;
+    bool named = false;            // it is known
 };
 
 void PlayScreen::forget(App& a) {
@@ -292,17 +297,24 @@ void PlayScreen::prepare(App& a, const Entry& e) {
     { PlayScreen as(a, e); l = as.shown_; n = as.need(); } // as it would open now
     const auto h = std::make_shared<Ahead>();
     h->key = load_key(e.rom, l, n);
+    h->art = l.art;
     a.ahead = h;
-    a.loader->post([h, app = &a, info = e.info, rom = e.rom, l, n] {
+    const bool guide = !l.art.empty() && a.at_start != App::AtStart::Never && a.helper_pad();
+    a.loader->post([h, app = &a, info = e.info, rom = e.rom, l, n, guide] {
         if (h->stop) return;
         auto out = std::make_shared<Loaded>();
         read_all(*out, app, info, rom, true, l, n, {}, &h->stop);
+        std::shared_ptr<GameView> unit;
+        for (auto& p : out->pics) if (!p->screen) unit = p->away;
         app->finish([h, app, out] {
             if (h->stop) { for (auto& p : out->pics) app->loader->post([away = std::move(p->away)] {}); return; }
             h->got = out;
             app->mark("game ready ahead");
             if (const auto use = std::move(h->ready)) use(); // which may be the end of h
         });
+        if (!guide || h->stop) return;
+        const auto px = name_of(app->pref + "faces/", info, l.art, l.unit, unit.get());
+        app->finish([h, px] { h->name = px; h->named = true; });
     });
 }
 
@@ -311,6 +323,7 @@ void PlayScreen::load(const Look& l, const Need& n) {
         const auto h = std::static_pointer_cast<Ahead>(a_.ahead);
         if (h->key == load_key(game_.rom, l, n)) {
             a_.ahead = nullptr;
+            if (h->named) { sign_ = {}; sign_.art = h->art; sign_.px = h->name; sign_.known = true; }
             const auto use = [this, alive = alive_, app = &a_, h, l] {
                 const auto got = std::move(h->got);
                 if (*alive) { loaded(*got, l); return; }
@@ -338,7 +351,7 @@ void PlayScreen::loaded(Loaded& got, const Look& l) {
     loading_ = false;
     news_++;
     changed();
-    if (!got.error.empty()) { error_ = got.error; return; }
+    if (!got.error.empty()) { error_ = got.error; start_ = {}; return; }
     if (!got.warning.empty()) note(got.warning, 6);
     views_ = std::move(got.views);
     views_of_ = l.art;
@@ -357,42 +370,48 @@ void PlayScreen::loaded(Loaded& got, const Look& l) {
     if (f) if (const auto n = a_.players.find(game_.info->id); n != a_.players.end()) two_ = n->second;
 }
 
-// The name of the game, cut from the artwork once and then kept in a small file.
+// The name of the game, cut from the artwork once and then kept in a small file. On the loader's thread; null: there is none in it.
+// have: any picture of the unit from that artwork; null: it is read here.
+std::shared_ptr<Flat> PlayScreen::name_of(const std::string& dir, const gw::GameInfo* info, const std::string& art, const std::string& view, GameView* have) {
+    const std::string file = dir + info->id + ".name", stamp = stamp_of(art);
+    {
+        std::ifstream f(fs::u8path(file), std::ios::binary);
+        std::string s((std::istreambuf_iterator<char>(f)), {}), was, png;
+        size_t at = 0;
+        if (s.size() > 16 && sum_of(s.substr(0, s.size() - 16)) == s.substr(s.size() - 16) && get(s, at, was) && was == stamp && get(s, at, png)) {
+            if (png.empty()) return nullptr;
+            if (auto px = unpacked(png)) return px;
+        }
+    }
+    std::shared_ptr<GameView> own;
+    if (!have) { // only the screen is on the display
+        auto g = std::make_unique<GameData>();
+        g->info = info;
+        load_views(*g, art);
+        g->view = pick_view(g->views, view, false);
+        load_view_images(*g, art, 1600);
+        own = std::make_shared<GameView>(std::move(g));
+        own->work();
+        have = own.get();
+    }
+    const auto px = Face().sign(*have, 160);
+    std::string s;
+    put(s, stamp);
+    put(s, px ? packed(*px) : std::string());
+    s += sum_of(s);
+    std::error_code ec;
+    fs::create_directories(fs::u8path(dir), ec);
+    std::ofstream(fs::u8path(file), std::ios::binary) << s;
+    return px;
+}
+
 void PlayScreen::ask_sign() {
     if (sign_.art != shown_.art) sign_ = {}, sign_.art = shown_.art;
     if (sign_.known || sign_.asked) return;
     if (shown_.art.empty()) { sign_.known = true; return; }
     sign_.asked = true;
     a_.loader->post([this, alive = alive_, app = &a_, info = game_.info, art = shown_.art, view = shown_.unit, away = unit_pic_ ? unit_pic_->away : nullptr] {
-        const std::string dir = app->pref + "faces/", file = dir + info->id + ".name", stamp = stamp_of(art);
-        std::shared_ptr<Flat> px;
-        bool known = false;
-        {
-            std::ifstream f(fs::u8path(file), std::ios::binary);
-            std::string s((std::istreambuf_iterator<char>(f)), {}), was, png;
-            size_t at = 0;
-            if (s.size() > 16 && sum_of(s.substr(0, s.size() - 16)) == s.substr(s.size() - 16) && get(s, at, was) && was == stamp && get(s, at, png)) known = png.empty() || (px = unpacked(png));
-        }
-        if (!known) {
-            std::shared_ptr<GameView> made;
-            if (!away) { // only the screen is on the display
-                auto g = std::make_unique<GameData>();
-                g->info = info;
-                load_views(*g, art);
-                g->view = pick_view(g->views, view, false);
-                load_view_images(*g, art, 1600);
-                made = std::make_shared<GameView>(std::move(g));
-                made->work();
-            }
-            px = Face().sign(away ? *away : *made, 160);
-            std::string s;
-            put(s, stamp);
-            put(s, px ? packed(*px) : std::string());
-            s += sum_of(s);
-            std::error_code ec;
-            fs::create_directories(fs::u8path(dir), ec);
-            std::ofstream(fs::u8path(file), std::ios::binary) << s;
-        }
+        const auto px = name_of(app->pref + "faces/", info, art, view, away.get());
         app->finish([this, alive, px, art] {
             if (!*alive || sign_.art != art) return;
             sign_.known = true;
@@ -404,9 +423,10 @@ void PlayScreen::ask_sign() {
 }
 
 bool PlayScreen::sign_tick(float dt) {
-    if (!start_.open && !helper_beside()) { sign_.text = false; sign_.wait = 0; sign_.seen = sign_.known ? 1.f : 0.f; return false; }
-    if (sign_.known ? !sign_.px || sign_.seen >= 1 || sign_.text : sign_.text) return false;
-    if (sign_.known) sign_.seen = std::min(1.f, sign_.seen + dt / .15f); else if ((sign_.wait += dt) > .8f) sign_.text = true; else return false;
+    if (!sign_.known) return false;
+    if (!start_.open && !helper_beside()) { sign_.seen = 1; return false; }
+    if (sign_.seen >= 1 || (!coming_ && wait_ <= kPatience)) return false; // together with what is on the other display
+    sign_.seen = std::min(1.f, sign_.seen + dt / kCome);
     if (a_.dual()) a_.second_dirty = true;
     return true;
 }
@@ -420,8 +440,8 @@ void PlayScreen::first_shown() {
 #else
     const bool fingers = false;
 #endif
-    start_open();
-    if (!start_.open && note_time_ <= 0 && a_.starts < 3 && !guide_shown()) for (auto& h : hints()) if (h.text == "Game A" || h.key == "Game A") note("Press " + (fingers ? "Game A" : h.text.empty() ? h.key : h.key + " (" + h.text + ")") + " to start", 6);
+    if (!guided_) start_open(); // the controller may have come after the first picture
+    if (!guided_ && note_time_ <= 0 && a_.starts < 3 && !guide_shown()) for (auto& h : hints()) if (h.text == "Game A" || h.key == "Game A") note("Press " + (fingers ? "Game A" : h.text.empty() ? h.key : h.key + " (" + h.text + ")") + " to start", 6);
 }
 
 // Takes what `l` needs into use, as shown_. False: something is not there yet, and on its way; then nothing has changed.
@@ -463,28 +483,42 @@ void PlayScreen::follow_choice() {
     auto* const v0 = v_;
     auto* const u0 = unit_;
     if (!take(l)) { if (first) shown_ = l; else { tried_ = tried; tried_for_ = l; } return; }
-    // Draws it where nobody sees it, to find out which surfaces it takes
-    const auto keep = std::make_tuple(chips_, piece_hits_, chips_on_, unit_on_, pad_menu_on_, pad_menu_, menu_spots_, half_box_, face_rest_, face_, around_, fade_);
-    missing_ = missing_between_ = 0;
-    probing_ = true;
-    if (Texture t(SDL_CreateTexture(a_.r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 64, 64)); t) {
-        SDL_Texture* const before = SDL_GetRenderTarget(a_.r);
-        SDL_SetRenderTarget(a_.r, t.get());
-        const float w = a_.w, h = a_.h, sc = a_.s;
-        for (int display = 0; display < (kind() < 2 ? 2 : 1); display++) {
-            if (display) { a_.w = float(a_.second.w); a_.h = float(a_.second.h); a_.s = a_.second.scale; }
-            if (kind() >= 2) only_display(); else if ((display == 1) == swapped()) game_display(); else other_display();
-        }
-        a_.w = w; a_.h = h; a_.s = sc;
-        SDL_SetRenderTarget(a_.r, before);
-    }
-    probing_ = false;
+    const auto now = [&] { return std::make_tuple(chips_, piece_hits_, chips_on_, unit_on_, pad_menu_on_, pad_menu_, menu_spots_, half_box_, face_rest_, face_, around_, fade_, around_fade_); };
+    const auto use = [&](const auto& k) { std::tie(chips_, piece_hits_, chips_on_, unit_on_, pad_menu_on_, pad_menu_, menu_spots_, half_box_, face_rest_, face_, around_, fade_, around_fade_) = k; };
+    const auto keep = now();
+    probe();
     if (first ? missing_between_ > 0 : missing_ > 0) { // the first time the game does not wait for the controller, unless its place depends on that
-        std::tie(chips_, piece_hits_, chips_on_, unit_on_, pad_menu_on_, pad_menu_, menu_spots_, half_box_, face_rest_, face_, around_, fade_) = keep;
+        use(keep);
         if (!first) { shown_ = was; game_.art = was_art; }
         screen_pic_ = s; unit_pic_ = u; v_ = v0; unit_ = u0;
         tried_ = std::to_string(news_) + tried.substr(tried.find('/')); tried_for_ = l;
         return;
+    }
+    if (!first) { // the new one comes over what there was
+        const auto after = now();
+        const auto s1 = screen_pic_, u1 = unit_pic_;
+        auto* const v1 = v_;
+        auto* const u2 = unit_;
+        shown_ = was; game_.art = was_art; screen_pic_ = s; unit_pic_ = u; v_ = v0; unit_ = u0;
+        use(keep);
+        std::array<Texture, 2> old;
+        for (int display = 0; display < (a_.dual() ? 2 : 1); display++) on_display(display, [&] {
+            Texture t(SDL_CreateTexture(a_.r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, int(a_.w), int(a_.h)));
+            if (!t) return;
+            SDL_Texture* const before = SDL_GetRenderTarget(a_.r);
+            SDL_SetRenderTarget(a_.r, t.get());
+            in_game([&] { game_part(display); });
+            SDL_SetRenderTarget(a_.r, before);
+            SDL_SetTextureBlendMode(t.get(), SDL_BLENDMODE_BLEND);
+            old[size_t(display)] = std::move(t);
+        });
+        shown_ = l; game_.art = l.art; screen_pic_ = s1; unit_pic_ = u1; v_ = v1; unit_ = u2;
+        use(after);
+        fade_ = around_fade_ = 1;
+        for (size_t i = 0; i < 2; i++) before_[i] = std::move(old[i]);
+        come_ = 0;
+        if (!coming_) a_.held_place = a_.best_place();
+        coming_ = true;
     }
     if (!(was.art == l.art)) for (auto& k : versions_) k = {};
     tried_.clear();
@@ -500,6 +534,62 @@ void PlayScreen::follow_choice() {
     if (first) first_shown(); else release_all();
     touches_.clear();
     changed();
+}
+
+void PlayScreen::on_display(int display, const std::function<void()>& draw) {
+    const float w = a_.w, h = a_.h, s = a_.s;
+    const int was = a_.drawing;
+    a_.drawing = display;
+    if (display) { a_.w = float(a_.second.w); a_.h = float(a_.second.h); a_.s = a_.second.scale; }
+    draw();
+    a_.w = w; a_.h = h; a_.s = s;
+    a_.drawing = was;
+}
+
+void PlayScreen::game_part(int display) {
+    if (kind() >= 2) { if (!display) only_display(); }
+    else if ((display == 1) == swapped()) game_display();
+    else other_display();
+}
+
+int PlayScreen::probe() {
+    missing_ = missing_between_ = 0;
+    probing_ = true;
+    if (Texture t(SDL_CreateTexture(a_.r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 64, 64)); t) {
+        SDL_Texture* const before = SDL_GetRenderTarget(a_.r);
+        SDL_SetRenderTarget(a_.r, t.get());
+        for (int display = 0; display < (kind() < 2 ? 2 : 1); display++) on_display(display, [&] { game_part(display); });
+        SDL_SetRenderTarget(a_.r, before);
+    }
+    probing_ = false;
+    return missing_;
+}
+
+// The game is drawn in quiet colours on black, or in those of the app; menus always in those of the app
+void PlayScreen::in_game(const std::function<void()>& draw) {
+    auto& g = *a_.g;
+    const Palette keep = theme;
+    if (a_.black) { theme = kDark; theme.back = {0, 0, 0}; theme.edge.a = 0; }
+    const SDL_FRect all{0, 0, a_.w, a_.h};
+    g.fill(all, error_.empty() && !v_ ? keep.back : theme.back); // before the game comes, still that of the menus
+    if (v_) v_->edge = theme.edge;
+    if (unit_) unit_->edge = theme.edge;
+    if (error_.empty() && v_) {
+        draw();
+        if (come_ < 1) {
+            const auto& old = before_[a_.drawing];
+            float w = 0, h = 0;
+            if (old && SDL_GetTextureSize(old.get(), &w, &h) && w == std::floor(a_.w) && h == std::floor(a_.h)) {
+                SDL_SetTextureAlphaModFloat(old.get(), 1 - come_);
+                SDL_RenderTexture(g.sdl(), old.get(), nullptr, &all);
+            } else g.fill(all, {keep.back.r, keep.back.g, keep.back.b, uint8_t(255 * (1 - come_) + .5f)});
+        }
+    } else if (!error_.empty() || wait_ > kPatience) {
+        if (error_.empty()) theme = keep;
+        const std::string t = g.fit(!error_.empty() ? error_ : "Loading...", 20 * a_.s, a_.w - 32 * a_.s);
+        g.text(t, (a_.w - g.text_width(t, 20 * a_.s)) / 2, a_.h / 2, 20 * a_.s, error_.empty() ? theme.soft : theme.alert);
+    }
+    theme = keep;
 }
 
 // The copy that belongs to the loader's thread has to go there.

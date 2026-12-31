@@ -51,9 +51,17 @@ void Logo::draw(Gfx& g, SDL_FRect box, Color ink, Color ghost, const bool* lit) 
     disc(-34, -38, 38, {222, 92, 98});
 }
 
-bool Splash::frame(App& a, float dt) {
+bool Splash::tick(App& a, float dt) {
     t_ += std::min(dt, .05f); // a slow first frame does not eat it up
-    if (t_ >= kEnd || !a.logo || !a.logo->ok()) return false;
+    if (!a.logo || !a.logo->ok()) t_ = 99;
+    const float was = a.page_in;
+    a.page_in = std::min(t_ - (kEnd - kFade), App::kPageIn);
+    if (a.page_in > 0 && was != a.page_in) a.second_dirty = true;
+    return a.page_in < App::kPageIn;
+}
+
+void Splash::draw(App& a) {
+    if (gone()) return;
     const float show = std::min(1.f, (kEnd - t_) / kFade), s = a.s;
     const auto fade = [&](Color c) { c.a = uint8_t(c.a * show); return c; };
     auto& g = *a.g;
@@ -63,7 +71,6 @@ bool Splash::frame(App& a, float dt) {
     const auto mix = [](uint8_t a, uint8_t b) { return uint8_t(a + (b - a) * .12f); };
     a.logo->draw(g, {a.w / 2 - size * 500 / 1024, a.h / 2 - 34 * s - size * 530 / 1024, size, size}, fade(theme.ink), fade({mix(theme.back.r, theme.ink.r), mix(theme.back.g, theme.ink.g), mix(theme.back.b, theme.ink.b)}), lit);
     g.text("Beep & Watch", (a.w - g.text_width("Beep & Watch", ts, Weight::SemiBold)) / 2, a.h / 2 - 34 * s + size * .5f + 18 * s, ts, fade(theme.ink), Weight::SemiBold);
-    return true;
 }
 
 } // namespace ui

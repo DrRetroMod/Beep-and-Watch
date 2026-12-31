@@ -129,7 +129,7 @@ JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeInstallFailed(JNIEn
     if (auto* a = ui::g_app) a->finish([a, w] { a->open_panel({"The update was not installed", {w}, {{"Close", [] {}}}, 0}); });
 }
 JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeInit(JNIEnv* e, jclass c) { if (!ui::g_cls) ui::g_cls = static_cast<jclass>(e->NewGlobalRef(c)); }
-JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeSecond(JNIEnv* e, jclass, jobject surface, jfloat density) { ui::second_surface(e, surface, density); }
+JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeSecond(JNIEnv* e, jclass, jobject surface, jfloat density, jint colour) { ui::second_surface(e, surface, density, uint32_t(colour)); }
 JNIEXPORT void JNICALL Java_app_beepwatch_GameActivity_nativeSizes(JNIEnv* e, jclass, jint w0, jint h0, jfloat x0, jfloat y0, jfloat s0, jint w1, jint h1, jfloat x1, jfloat y1, jfloat s1, jstring model) {
     ui::second_sizes({w0, h0, x0, y0, s0}, {w1, h1, x1, y1, s1}, ui::str(e, model));
 }

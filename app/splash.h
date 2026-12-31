@@ -16,7 +16,9 @@ private:
 
 class Splash {
 public:
-    bool frame(App& a, float dt); // draws over everything; false when it is over
+    bool tick(App& a, float dt);  // time passes, also for the page on the second display, which comes as this goes; false when both are done
+    void draw(App& a);            // over everything
+    bool gone() const { return t_ >= kEnd; }
     void skip() { t_ = std::max(t_, kEnd - kFade); }
 private:
     static constexpr float kEnd = 2.0f, kFade = .25f;

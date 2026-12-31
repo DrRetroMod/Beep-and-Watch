@@ -79,7 +79,7 @@ Two-player games: player 1 uses WASD and Space, player 2 uses arrows and Return.
 
 With a finger: touch and hold anywhere beside the unit's buttons to open the menu.
 
-Touch buttons are cut from the artwork of the device you are playing, with its printed labels. The button with three lines opens the menu. **Settings > Touch button style** changes them:
+Touch buttons are cut from the artwork of the device you are playing, with its printed labels. The button with three lines opens the menu. **Screens & touch > Touch button style** changes them:
 
 - **Like the device** (standard): the device's colour, buttons, labels and logo spread over the whole display, with buttons of even size
 - **Device side panels**: everything beside the device's screen, as it is on the device
@@ -94,16 +94,14 @@ More keys: V next artwork version, K button names on screen, M mute, - and = vol
 The game waits while the menu is open. It works with the D-pad, the keyboard, the mouse and touch. On a computer, move the mouse to see the menu button. On phones without a controller it stays in the corner.
 
 - **Restart game**: back to the time display, before Game A or Game B is chosen. The high score, the alarm and the clock are kept
-- **Screen layout**: see below
+- **Screens & touch**: see below
 - **Controls**: change any key or button, for this game or for all. With a controller, **Controller guide** opens the drawing to try the buttons, and **Button letters** sets what is printed on them
-- **Settings**: import artwork, light or dark mode, volume, touch buttons, button names on screen, and when the controller guide shows
+- **Settings**: import artwork, light or dark mode, volume, and when the controller guide shows
 - **Show clock** and **Set alarm**: the unit's own TIME and ALARM buttons. After Set alarm, the play buttons set the hour and the minute, as on the unit. Use them before or after a round: during one, most units ignore both, which the app then says, and some end the round, so it asks first. The buttons on the unit itself do just what they did there
 - **Erase high score**: the unit's ACL button, as if the batteries were new. The alarm goes too, so it always asks first, also when you press ACL on the unit or a key for it
 - **Exit game**: leave the game, which is saved. If another app started it, you go back there
 
 Tap outside the menu, or press Back, to go on playing.
-
-**Button names on screen** is a quiet row with the names of the buttons this game uses, for the controller or keyboard you are holding. The picture makes room for it.
 
 ## Controller guide
 
@@ -119,24 +117,30 @@ The units are clocks too. Beep & Watch sets each one to the time of your device,
 
 ## Settings in the library
 
-**Settings** at the top of the library has everything that is not about one game: the settings above, the layout for one-screen games and for two-screen games, controls for all games, artwork import, the game folders, the clocks, starting games from other apps, and updates. With the D-pad or arrows, go up from the first row of games to reach it. Removing a game folder only takes it out of the library; your files stay.
+**Settings** at the top of the library has everything that is not about one game: the settings above, screens and touch buttons for all games, controls for all games, artwork import, the game folders, the clocks, starting games from other apps, and updates. With the D-pad or arrows, go up from the first row of games to reach it. Removing a game folder only takes it out of the library; your files stay.
 
-## Screen layout
+## Screens & touch
 
-**Menu > Screen layout** has everything about where the picture goes, with a small drawing of the result. The game changes at once while you choose. Each game remembers its own; **Use for all one-screen games** or **Use for all two-screen games** makes the current choice the standard for that kind. The library's settings have the same page for each kind.
+**Menu > Screens & touch** has everything about the picture and the touch buttons, with a small drawing of the result. The game changes at once while you choose, and remembers its own choices. **Use for all games** makes them the standard; games with their own keep it. **Settings > Screens & touch** in the library is the same page, for all games.
 
 | | Choices |
 |---|---|
-| One display | **Screen**: full screen, full screen with device, or whole device |
-| Two displays, game with one screen | **Top screen**: full screen, full screen with device, or whole device. **Bottom screen**: touch buttons, whole device, or nothing |
-| Two displays, fold-out game | **Game screens**: both on top, side by side on top, one on each screen, or one on each screen with device |
+| **Picture** | Full screen, full screen with device, or whole device |
+| **Screens**, for games with two screens on two displays | One on each, both on top, or side by side on top |
+| **Bottom screen**, when the game is all on the other display | Touch buttons, whole device, or nothing |
+| **Touch button style** | Like the device, device side panels, or plain |
+| **Show touch buttons**, on phones and tablets | Always, or only without a controller |
 
+Only rows that change something on your device, and for that game, are there.
+
+- On two displays the standard is **Full screen with device**, and fold-out games have one screen on each. Without a controller they are both on top, with touch buttons below. A controller that comes or goes during a game changes nothing until you open the next one.
 - **Full screen with device** puts the unit itself around the game's screen, as far as the display reaches. The screen keeps its place and size. On one display it is there only without touch buttons.
-- **Game size**, with one on each screen: the same on both, or as large as each display allows.
+- **Game size**, with one on each: the same on both screens, or as large as each display allows.
 - **Bottom screen size** corrects the lower half if the two do not match on your device. The app asks the system for the real size of the displays, and knows those of the AYN Thor.
 - **Background colour** is black or the same as the menus, wherever no picture is.
-- **Unlit characters** shows the shapes that are off, as on a real unit held to the light: off, faint or strong. It is for all games.
-- **Swap screens** exchanges the two displays, and **Use both screens** turns the second one off.
+- **Unlit characters** shows the shapes that are off, as on a real unit held to the light: off, faint or strong.
+- **Button names on screen** is a quiet row with the names of the buttons this game uses, for the controller or keyboard you are holding. The picture makes room for it.
+- **Swap screens** exchanges the two displays, for all games, and **Use both screens** turns the second one off.
 - **Artwork version** is there when your artwork has other versions of the same picture, such as fan art or another colour.
 
 The button for the next screen layout goes through the choices for the game's own screen.
@@ -236,10 +240,21 @@ python3 tests/mame_trace.py MAME ROMDIR build/mac/gw-trace [game ...] -s 30 -j 2
 
 ## Credits and licences
 
-Copyright (c) 2026 DrRetroMod. All rights reserved. You can read the code and use the app for free, but ask before you reuse, change or share either: see [LICENSE](LICENSE). The chip emulation in `core/`, the files in `third_party/` and the Barlow font keep their own licences.
+Copyright (c) 2026 DrRetroMod. All rights reserved. You can read the code and use the app for free, but ask before you reuse, change or share either: see [LICENSE](LICENSE). What others made keeps its own licence:
+
+| Part | Made by | Licence |
+|---|---|---|
+| App, menus, layouts, controls, controller guide, cutting of the artwork | DrRetroMod | All rights reserved |
+| Chips and boards (`core/`), reading of layout files and screen drawings (`import/artwork.cpp`, `import/lcd.cpp`): built on [MAME](https://www.mamedev.org) | hap, Henrik Algestam, Aaron Giles, Vas Crabb, Olivier Galibert | BSD-3-Clause |
+| [SDL](https://libsdl.org), with parts from others such as [HIDAPI](https://github.com/libusb/hidapi) | Sam Lantinga and others | zlib; the parts have their own |
+| [NanoSVG](https://github.com/memononen/nanosvg), as altered for MAME | Mikko Mononen | zlib |
+| [pugixml](https://pugixml.org) | Arseny Kapoulkine | MIT |
+| [stb](https://github.com/nothings/stb) | Sean Barrett | MIT or public domain |
+| [Barlow](https://github.com/jpt/barlow) typeface | The Barlow Project Authors | SIL Open Font License 1.1 |
+| [Gradle](https://gradle.org) wrapper, only for building | Gradle and contributors | Apache 2.0 |
+
+All notices in full: [third_party/LICENSES.md](third_party/LICENSES.md), and in the app under **Settings > About Beep & Watch > Licences**. How it works: [docs/DESIGN.md](docs/DESIGN.md).
 
 **Artwork is not covered.** Artwork packs for the devices belong to the people who made them. Ask them before you use it.
-
-The chip emulation is derived from MAME (BSD-3-Clause; hap, Igor, Henrik Algestam and others). The app also uses SDL, pugixml, nanosvg, stb and the Barlow font. All notices: [third_party/LICENSES.md](third_party/LICENSES.md). How it works: [docs/DESIGN.md](docs/DESIGN.md).
 
 Beep & Watch is not connected to or approved by Nintendo. Game & Watch is a trademark of Nintendo. It is not affiliated with MAME, Sharp or the makers of the artwork either.

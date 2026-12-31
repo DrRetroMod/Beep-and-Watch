@@ -40,7 +40,7 @@ As built in 0.0.7:
 3. **When paused, two displays.** The menu is on one display, the helper on the other.
 4. **Menu > Controls, "Controller guide".** Opens the helper by itself, with the choice of the letters below it. Buttons pressed there light up in the drawing and do nothing in the game. Back, Esc, the menu button or a tap closes it.
 
-Both settings are under Settings > Controls, below "Button names on screen". It never stays on screen during play.
+Both settings are under Settings > Controls. It never stays on screen during play.
 
 ## Done when
 

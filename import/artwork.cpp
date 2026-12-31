@@ -1,3 +1,6 @@
+// license:BSD-3-Clause
+// How a layout file is read (blending, turning, order, what is shown when) follows MAME's src/emu/rendlay.cpp
+// (copyright-holders: Aaron Giles, Vas Crabb). See third_party/LICENSES.md.
 #include "artwork.h"
 #include <cmath>
 #include "../third_party/pugixml.hpp"

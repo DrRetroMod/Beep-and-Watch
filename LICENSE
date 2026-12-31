@@ -10,8 +10,11 @@ DrRetroMod.
 
 Not covered by this notice:
 
-- The files in core/, which are derived from MAME, and everything in
-  third_party/. They keep their own licences, listed in third_party/LICENSES.md.
+- The files in core/, import/artwork.cpp and import/lcd.cpp, which are built on
+  MAME (BSD-3-Clause), and everything in third_party/. They keep their own
+  licences, listed in third_party/LICENSES.md.
+- The Gradle wrapper (android/gradlew, android/gradle/wrapper), which is under the
+  Apache License 2.0.
 - The Barlow font files, which are under the licence in assets/Barlow-OFL.txt.
 - Artwork of the devices. It belongs to the people who made it. Nothing here
   gives permission to use it; ask its makers.

@@ -53,12 +53,16 @@ set(FONTS "${CMAKE_CURRENT_BINARY_DIR}/gen/fonts.inc")
 add_custom_command(OUTPUT "${FONTS}"
   COMMAND ${CMAKE_COMMAND} "-DOUT=${FONTS}" "-DFILES=kFontMedium|Barlow-Medium.ttf;kFontSemiBold|Barlow-SemiBold.ttf" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed.cmake"
   DEPENDS tools/embed.cmake assets/Barlow-Medium.ttf assets/Barlow-SemiBold.ttf VERBATIM)
+set(NOTICES "${CMAKE_CURRENT_BINARY_DIR}/gen/notices.inc")
+add_custom_command(OUTPUT "${NOTICES}"
+  COMMAND ${CMAKE_COMMAND} "-DOUT=${NOTICES}" "-DFILES=kLicence|../LICENSE;kNotices|../third_party/LICENSES.md" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed.cmake"
+  DEPENDS tools/embed.cmake LICENSE third_party/LICENSES.md VERBATIM)
 set(PICTURES "${CMAKE_CURRENT_BINARY_DIR}/gen/pictures.inc")
 add_custom_command(OUTPUT "${PICTURES}"
   COMMAND ${CMAKE_COMMAND} "-DOUT=${PICTURES}" "-DFILES=kIcon|icon.png;kArc1|arc-1.png;kArc2|arc-2.png;kArc3|arc-3.png;kArcsSmall|arcs-small.png" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed.cmake"
   DEPENDS tools/embed.cmake assets/icon.png assets/arc-1.png assets/arc-2.png assets/arc-3.png assets/arcs-small.png VERBATIM)
 
-set(APP app/main.cpp app/app.cpp app/library.cpp app/play.cpp app/pieces.cpp app/pictures.cpp app/face.cpp app/rounds.cpp app/menu.cpp app/screens.cpp app/settings.cpp app/controls.cpp app/helper.cpp app/game.cpp app/gfx.cpp app/icons.cpp app/second.cpp app/clock.cpp app/runner.cpp app/import.cpp app/launch.cpp app/splash.cpp app/update.cpp app/updates.cpp "${FONTS}" "${PICTURES}")
+set(APP app/main.cpp app/app.cpp app/library.cpp app/play.cpp app/pieces.cpp app/pictures.cpp app/face.cpp app/rounds.cpp app/menu.cpp app/screens.cpp app/settings.cpp app/controls.cpp app/helper.cpp app/game.cpp app/gfx.cpp app/icons.cpp app/second.cpp app/clock.cpp app/runner.cpp app/import.cpp app/launch.cpp app/splash.cpp app/update.cpp app/updates.cpp "${FONTS}" "${PICTURES}" "${NOTICES}")
 # Finished surfaces on disk are good only for the code and the tables that made them
 set(LOOKS "")
 foreach(f app/face.cpp app/face.inc app/face.h app/rounds.cpp app/game.cpp app/cuts.inc app/hotspots.inc app/shells.inc app/pictures.cpp)

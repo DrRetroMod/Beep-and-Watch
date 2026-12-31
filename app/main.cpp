@@ -380,6 +380,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> only, extra, imports, undo;
     std::string import_as;
     bool all_views = false, show_splash = false, check_idle = false;
+    float frames_from = 2;
     int skipped = 0, missed = 0;
     float after = 3;
     int ww = 1180, wh = 800;
@@ -413,6 +414,7 @@ int main(int argc, char** argv) {
         else if (o == "--undo-artwork") undo.push_back(next());
         else if (o == "--views") all_views = true;
         else if (o == "--splash") show_splash = true;
+        else if (o == "--frames-from" && i + 1 < argc) frames_from = float(std::atof(argv[++i]));
         else if (o == "--check-idle") check_idle = true;
         else if (o == "--frames") frames = next(); // for tests: a folder for every picture drawn, with its time
         else if (o == "--check") check_dir = next();
@@ -519,7 +521,8 @@ int main(int argc, char** argv) {
         int asked = 0;         // counts what came in, as a later one replaces an earlier one
         if (!show_splash) show_splash = start.empty() && !hidden;
         auto splash = show_splash ? std::make_unique<Splash>() : nullptr;
-        a.where = [&] { return splash ? "splash" : play ? play->page() : lib.page(); };
+        if (splash) a.page_in = -1;
+        a.where = [&] { return splash && !splash->gone() ? "splash" : play ? play->page() : lib.page(); };
         uint64_t last = SDL_GetTicksNS();
         const uint64_t begun = last;
         // SDL tells only watchers about going to and coming from the background; these events are never in the queue.
@@ -573,6 +576,7 @@ int main(int argc, char** argv) {
         // A game from outside: first by its name in the library, which needs no access to the file, then by what is in the file.
         const auto begin = [&](const std::string& what) {
             splash.reset();
+            a.page_in = App::kPageIn;
             a.panel.reset();
             a.message.clear();
             left_at = -9;
@@ -688,9 +692,10 @@ int main(int argc, char** argv) {
                 const float k = SDL_GetWindowPixelDensity(a.window);
                 a.mx = (e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.x : e.button.x) * k;
                 a.my = (e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.y : e.button.y) * k;
+                if (e.type == SDL_EVENT_MOUSE_MOTION) a.drag(1, a.mx, a.my, 0, e.common.timestamp, true);
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
                     const int of = a.arrives(0, 0, 0, a.mx, a.my);
-                    if (of == a.page()) { a.clicked = a.pressed = true; a.click_page_ = of; a.lead_[0] = 0; a.press_begins(); }
+                    if (of == a.page()) { a.clicked = a.pressed = true; a.click_page_ = of; a.lead_[0] = 0; a.press_begins(); a.drag(0, a.mx, a.my, of, e.common.timestamp, true); }
                 }
                 break;
             }
@@ -699,6 +704,7 @@ int main(int argc, char** argv) {
                 a.mx = e.button.x * k; a.my = e.button.y * k;
                 if (e.button.button == SDL_BUTTON_LEFT) {
                     const bool good = a.arrives(0, 0, 2, a.mx, a.my) == a.page() && a.lead_[0] == 0;
+                    a.drag(2, a.mx, a.my, 0, e.common.timestamp, true);
                     if (a.lead_[0] == 0) { a.pressed = false; a.lead_[0] = -1; }
                     if (good) a.press_ends(); else a.outside_[0] = 0;
                 }
@@ -709,7 +715,7 @@ int main(int argc, char** argv) {
                 const float x = e.tfinger.x * a.w, y = e.tfinger.y * a.h;
                 if (phase == 0 && a.last_pad && !App::real_pad(a.last_pad)) a.last_pad = 0;
                 const int of = a.arrives(0, id, phase, x, y);
-                a.touch(id, phase, x, y, e.type == SDL_EVENT_FINGER_CANCELED ? -1 : of);
+                a.touch(id, phase, x, y, e.type == SDL_EVENT_FINGER_CANCELED ? -1 : of, e.common.timestamp);
                 lifted |= phase == 2;
                 break;
             }
@@ -721,7 +727,7 @@ int main(int argc, char** argv) {
                 break;
             }
             if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_FOREGROUND) return; // see the watch
-            if (splash && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)) { splash->skip(); a.clicked = false; return; }
+            if (splash && !splash->gone() && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)) { splash->skip(); a.clicked = false; return; }
             if (play && a.panel && play->panel_key(e)) return;
             if (a.panel_event(e)) return;
             if (play) play->event(e); else lib.event(e);
@@ -778,6 +784,7 @@ int main(int argc, char** argv) {
                 if (name == "sizes") { std::printf("%s: %s\n", start.c_str(), play ? play->sizes().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "heldtest") { std::printf("%s: %s\n", start.c_str(), play ? play->held_test().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "where") { std::printf("%s%s\n", (play ? play->where() : lib.where()).c_str(), a.panel ? (" panel:" + a.panel->title).c_str() : ""); std::fflush(stdout); when = -1; continue; }
+                if (name == "scrolled") { std::printf("%.3f %.1f\n", double(t), double(play ? play->scrolled() : lib.scrolled())); std::fflush(stdout); when = -1; continue; }
                 if (name == "versions" && play) { std::printf("%s %s\n", start.c_str(), play->versions_test().c_str()); std::fflush(stdout); when = -1; continue; }
                 if (name == "aroundtest" && play) { std::printf("%s %s\n", start.c_str(), play->around_test().c_str()); std::fflush(stdout); when = -1; continue; }
                 if (name == "menutest") { std::printf("%s: %s\n", start.empty() ? "library" : start.c_str(), (play ? play->menu_test() : lib.menu_test()).c_str()); std::fflush(stdout); when = -1; continue; }
@@ -835,8 +842,9 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (int d = 0, phase = 0, id = 0; std::sscanf(name.c_str(), "touch@%d,%d,%d,%f,%f", &d, &phase, &id, &cx, &cy) == 5) { // touch@DISPLAY,PHASE,FINGER,X,Y: 0 the window, 1 the other; 0 down, 1 move, 2 up
-                    if (d == 1) second_fake_touch({phase, id, cx, cy});
-                    else { k.type = phase == 0 ? SDL_EVENT_FINGER_DOWN : phase == 1 ? SDL_EVENT_FINGER_MOTION : SDL_EVENT_FINGER_UP; k.tfinger.fingerID = SDL_FingerID(id + 1); k.tfinger.x = cx / a.w; k.tfinger.y = cy / a.h; handle(k); }
+                    const uint64_t then = begun + uint64_t(double(when) * 1e9); // not when this round came to it
+                    if (d == 1) second_fake_touch({phase, id, cx, cy, -1, then});
+                    else { k.common.timestamp = then; k.type = phase == 0 ? SDL_EVENT_FINGER_DOWN : phase == 1 ? SDL_EVENT_FINGER_MOTION : cx < 0 ? SDL_EVENT_FINGER_CANCELED : SDL_EVENT_FINGER_UP; k.tfinger.fingerID = SDL_FingerID(id + 1); k.tfinger.x = cx / a.w; k.tfinger.y = cy / a.h; handle(k); }
                     when = -1;
                     continue;
                 }
@@ -890,6 +898,8 @@ int main(int argc, char** argv) {
             a.poll_second();
             a.settle();
             if (a.page_waits()) a.redraw();
+            if (splash && !splash->tick(a, dt)) splash.reset();
+            if (!splash && a.page_in < App::kPageIn) { a.page_in = play ? App::kPageIn : std::min(a.page_in + std::min(dt, .05f), App::kPageIn); a.second_dirty = true; a.redraw(); }
             if (!play && !splash && !finding) a.updates_tick();
             const bool news = play ? play->tick(dt) : lib.tick(dt), last_picture = !snap.empty() && t > after;
             idle = !news && !splash && !last_picture && !a.stall && a.redraws <= 0;
@@ -903,7 +913,7 @@ int main(int argc, char** argv) {
             SDL_RenderClear(a.r);
             const int drawn_page = a.page();
             if (play) play->frame(); else { a.with_panel([&] { lib.frame(dt); }); lib.second_frame(); } // already loads pictures behind the start screen
-            if (splash && !splash->frame(a, dt)) splash.reset();
+            if (splash) splash->draw(a);
             if (play && play->closed) {
                 const bool back = play->left && a.handed;
                 if (play->broken()) code = launch::kNoGame;
@@ -923,7 +933,7 @@ int main(int argc, char** argv) {
             }
             if (!play) SDL_SetWindowTitle(a.window, "Beep & Watch");
             if (!snap.empty() && t > after) { if (!save_png(a.r, snap)) code = 1; if (a.dual() && !second_fake_save(snap + ".second.png")) code = 1; run = false; }
-            if (!frames.empty() && t > 2) {
+            if (!frames.empty() && t > frames_from) {
                 static int number = 0;
                 char name[40];
                 std::snprintf(name, sizeof name, "/%05d-%06.3f.png", number++, double(t));

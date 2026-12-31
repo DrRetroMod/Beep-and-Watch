@@ -1,3 +1,6 @@
+// license:BSD-3-Clause
+// How the drawing of a screen is read (shapes grouped by title, on black) follows MAME's src/emu/screen_svg.cpp
+// (copyright-holders: Olivier Galibert). See third_party/LICENSES.md.
 #include "lcd.h"
 #include "../third_party/nanosvg.h"
 #include "../third_party/nanosvgrast.h"
