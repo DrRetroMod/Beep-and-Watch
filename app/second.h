@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace ui {
-struct Touch { int phase, id; float x, y; };            // phase: 0 down, 1 move, 2 up
+struct Touch { int phase, id; float x, y; int page = -1; }; // phase: 0 down, 1 move, 2 up; page: see App::arrives
 struct SecondInfo { int w = 0, h = 0; float scale = 1; int generation = 0; float dpi = 160, main_dpi = 160; }; // w == 0: none; main_dpi: of the display with the window
 
 SecondInfo second_info();

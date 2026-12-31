@@ -26,9 +26,10 @@ namespace ui {
 
 Worker::Worker(bool foreground, int threads) : foreground_(foreground) { while (threads-- > 0) t_.emplace_back([this] { loop(); }); }
 Worker::~Worker() {
-    { std::lock_guard<std::mutex> l(m_); quit_ = true; jobs_.clear(); }
+    { std::lock_guard<std::mutex> l(m_); quit_ = true; }
     cv_.notify_all();
     for (auto& t : t_) t.join();
+    jobs_.clear(); // only now: what they hold may belong to the thread
 }
 void Worker::post(std::function<void()> job, bool urgent) {
     { std::lock_guard<std::mutex> l(m_); if (urgent) jobs_.push_front(std::move(job)); else jobs_.push_back(std::move(job)); }
@@ -116,6 +117,10 @@ void App::load_settings() {
         guide[0] = show_keys;
 #endif
     } else if (layouts_since < 4 && usual[1] == Layout{true, false, Beside::Buttons, Place::Split}) usual[1].place = Place::Stacked, usual[1].device = false; // the standard until 0.0.3 was written down too
+    if (layouts_since < 6) { // the device around both screens of two is new, and the standard
+        for (int i : {1, 3}) usual[i].around = !usual[i].device;
+        for (auto& [who, l] : layouts) if (const auto* g = gw::find_game(who.substr(0, who.size() - 2)); g && g->screen_count > 1) l.around = !l.device;
+    }
     if (layouts_since < 5 && black && device_around) {
         const auto put = [](Layout& l) { l.around = !l.device; };
         for (int i : {0, 2}) put(usual[i]);
@@ -138,7 +143,7 @@ void App::save_settings() {
     for (auto& n : start_shown) f << "buttons_shown " << n << "\n";
     for (auto& [id, l] : all_letters()) f << "letters " << id << ' ' << l << "\n";
     const auto put = [&](const std::string& who, const Layout& l) { f << "layout " << who << ' ' << int(l.device) << ' ' << int(l.fill) << ' ' << int(l.beside) << ' ' << int(l.place) << ' ' << int(l.around) << "\n"; };
-    f << "layouts 5\n";
+    f << "layouts 6\n";
     for (int i = 0; i < 4; i++) put("*/" + std::to_string(i), usual[i]);
     for (auto& [who, l] : layouts) put(who, l);
     for (auto& [g, n] : players) f << "players " << g << ' ' << n << "\n";
@@ -430,7 +435,7 @@ bool App::panel_event(const SDL_Event& e) {
         case SDL_SCANCODE_UP: move(-1); break;
         case SDL_SCANCODE_DOWN: case SDL_SCANCODE_TAB: move(1); break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: if (!e.key.repeat) pick(panel->sel); break;
-        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: pick(n - 1); break; // the last choice never does anything
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: case SDL_SCANCODE_BACKSPACE: if (!e.key.repeat) pick(n - 1); break; // the last choice never does anything
         default: break;
         }
         return true;
@@ -455,7 +460,6 @@ void App::with_panel(const std::function<void()>& draw) {
     draw();
     clicked = c; pressed = p; mx = x; my = y;
     if (!panel) return;
-    if (presses <= panel->after) clicked = false; // the press that opened it is no answer
     g->fill({0, 0, w, h}, {theme.back.r, theme.back.g, theme.back.b, 170});
     const float bw = std::min(460 * s, w - 32 * s), inner = bw - 48 * s, size = 16 * s, row = std::min(46 * s, (h - 100 * s) / panel->choices.size()); // a small window: closer together
     std::vector<std::string> lines;
@@ -500,7 +504,6 @@ Entry* App::entry(const std::string& id) {
     return nullptr;
 }
 
-namespace {
 // Name, size and time of a file, or of what is in a folder: enough to notice another one in its place. "?": cannot be told.
 std::string file_stamp(const std::string& path) {
     if (path.empty()) return "-";
@@ -537,6 +540,7 @@ std::string file_stamp(const std::string& path) {
     return name + "|" + size + "|" + time;
 }
 
+namespace {
 constexpr const char* kThumbs = "1"; // another number: all are made again
 
 std::string thumb_stamp(const std::string& rom, const std::string& art) { return std::string(kThumbs) + "|" + file_stamp(rom) + "|" + file_stamp(art); }
@@ -734,7 +738,6 @@ bool App::mode_button(const SDL_FRect& b, bool on) {
 // --- what lies over the screen -----------------------------------------------
 
 void App::press_begins() {
-    presses++;
     const bool in = modal.display == drawing && hover(modal.box);
     outside_[drawing] = modal.id && !in ? modal.id : 0;
 }
@@ -758,13 +761,57 @@ void App::leave_panel() {
     f();
 }
 
-void App::touch(int phase, float x, float y) {
-    mx = x; my = y;
-    if (phase == 0) { touch_x = x; touch_y = y; pressed = true; press_begins(); }
-    if (phase != 2) return;
+int App::page() {
+    std::string now = where ? where() : "";
+    if (panel) now += " panel" + std::to_string(panel->id);
+    if (now != page_name_) { page_name_ = std::move(now); page_++; }
+    return page_;
+}
+
+int App::arrives(int display, int id, int phase, float x, float y) {
+    const int now = page();
+    const uint64_t time = SDL_GetTicksNS();
+    auto& l = last_[display];
+    const auto near = [&] { return std::abs(x - l.x) + std::abs(y - l.y) < 24 * (display ? second.scale : window_s); };
+    if (phase == 0) {
+        const bool again = l.page >= 0 && l.page != now && near() && shown_at_ < l.at + 600000000 && time - std::max(shown_at_, l.at) < 350000000; // since both it was lifted and the page was there to see; and it was that contact that led there
+        const bool good = shown_ == now && !again;
+        fingers_[id] = good ? now : -1;
+        l = {again ? l.page : good ? now : -1, x, y, time};
+    } else if (phase == 2 && near()) l.at = time;
+    const auto f = fingers_.find(id);
+    const int of = f == fingers_.end() ? -1 : f->second;
+    if (phase == 2 && f != fingers_.end()) fingers_.erase(f);
+    return of;
+}
+
+void App::settle() {
+    if (clicked && click_page_ != page()) clicked = false;
+    if (lead_[drawing] < 0 || counts(lead_[drawing])) return;
+    if (lead_[drawing] > 0) mx = my = -1;
     pressed = false;
+    lead_[drawing] = -1;
+    outside_[drawing] = 0;
+}
+
+void App::touch(int id, int phase, float x, float y, int of) {
+    const bool good = of == page();
+    if (phase == 0) {
+        if (!good) return;
+        lead_[drawing] = id;
+        mx = touch_x = x; my = touch_y = y;
+        pressed = true;
+        press_begins();
+        return;
+    }
+    if (lead_[drawing] != id) return;
+    if (good) { mx = x; my = y; }
+    if (phase != 2) return;
+    lead_[drawing] = -1;
+    pressed = false;
+    if (!good) { outside_[drawing] = 0; return; }
     // a tap, not the end of a scroll
-    if (std::abs(x - touch_x) + std::abs(y - touch_y) < 14 * s) clicked = true;
+    if (std::abs(x - touch_x) + std::abs(y - touch_y) < 14 * s) { clicked = true; click_page_ = of; }
     press_ends();
 }
 
@@ -813,6 +860,7 @@ void App::poll_second() {
     if (now.generation != second.generation) { second_dirty = true; redraw(); } // also when it is gone
     second = now;
     second_events = second_touches();
+    for (auto& t : second_events) t.page = arrives(1, 600 + t.id, t.phase, t.x, t.y);
     if (!second_events.empty()) second_dirty = true;
     if (second.w > 0 && one_screen) { // plain, once
         second_events.clear();
@@ -838,7 +886,10 @@ void App::draw_second(const std::function<void()>& draw) {
     mx = px; my = py; touch_x = tx; touch_y = ty; pressed = down; clicked = false;
     drawing = 1;
     bool ended = false;
-    for (auto& t : second_events) if (t.id == 0) { touch(t.phase, t.x, t.y); ended = t.phase == 2; }
+    for (auto& t : second_events) { touch(600 + t.id, t.phase, t.x, t.y, t.page); ended |= t.phase == 2; }
+    ended &= lead_[1] < 0;
+    if (lead_[1] >= 0) settle(); // its page may have gone since
+    if (lead_[1] < 0 && !ended) { mx = my = -1; pressed = false; }
     SDL_SetRenderTarget(r, target.get());
     SDL_SetRenderDrawColor(r, theme.back.r, theme.back.g, theme.back.b, 255);
     SDL_RenderClear(r);

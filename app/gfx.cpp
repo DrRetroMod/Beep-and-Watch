@@ -23,8 +23,17 @@ std::vector<int> decode(const std::string& s) {
 }
 } // namespace
 
-Halo Halo::make(SDL_Renderer* r, const uint8_t* rgba, int w, int h, int pitch) {
-    Halo out;
+Texture texture_of(SDL_Renderer* r, const Flat& f, SDL_BlendMode mode) {
+    if (f.w < 1 || f.h < 1 || f.px.size() < size_t(f.w) * f.h * 4) return {};
+    Texture t(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, f.w, f.h));
+    if (!t) return t;
+    SDL_UpdateTexture(t.get(), nullptr, f.px.data(), f.w * 4);
+    SDL_SetTextureBlendMode(t.get(), mode);
+    return t;
+}
+
+Halo::Shape Halo::shape(const uint8_t* rgba, int w, int h, int pitch) {
+    Shape out;
     const int step = std::max(1, std::max(w, h) / 300), margin = 10;
     const int iw = (w + step - 1) / step, ih = (h + step - 1) / step, ow = iw + 2 * margin, oh = ih + 2 * margin;
     if (iw < 1 || ih < 1) return out;
@@ -51,12 +60,17 @@ Halo Halo::make(SDL_Renderer* r, const uint8_t* rgba, int w, int h, int pitch) {
     }
     std::vector<uint8_t> px(a.size() * 4, 255);
     for (size_t i = 0; i < a.size(); i++) px[i * 4 + 3] = a[i];
-    out.t.reset(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, ow, oh));
-    if (!out.t) return out;
-    SDL_UpdateTexture(out.t.get(), nullptr, px.data(), ow * 4);
-    SDL_SetTextureBlendMode(out.t.get(), SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(out.t.get(), SDL_SCALEMODE_LINEAR);
+    out.f = {ow, oh, std::move(px)};
     out.mx = float(margin) / iw; out.my = float(margin) / ih;
+    return out;
+}
+
+Halo Halo::from(SDL_Renderer* r, const Shape& s) {
+    Halo out;
+    out.t = texture_of(r, s.f, SDL_BLENDMODE_BLEND);
+    if (!out.t) return out;
+    SDL_SetTextureScaleMode(out.t.get(), SDL_SCALEMODE_LINEAR);
+    out.mx = s.mx; out.my = s.my;
     return out;
 }
 

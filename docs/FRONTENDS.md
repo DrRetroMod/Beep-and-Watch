@@ -41,13 +41,13 @@ Artwork comes from the folders the user chose in the app; for a file outside the
 - Mac: also files opened with the app (`open -a BeepWatch file.zip`).
 - The link: registered by the Mac and iOS apps themselves. Windows and Linux have no installer, so there it works as an argument only.
 - Closing the game ends the program with exit code 0, and with another code if the game could not be started.
-- Escape opens the menu as before; "Close game" is there.
+- Escape opens the menu as before; "Exit game" is there.
 
 ## In the app
 
 - Started by a front end: no splash, no library, no folder question if the game was found.
-- Menu: "Close game" saves and returns to the front end. In a game started from the library it stays as it is now.
-- Settings, "Start from other apps": shows the line for this platform with a Copy button. Nothing about single front ends.
+- Menu: "Exit game" saves and returns to the front end, or to the library if the game was started there.
+- Settings, "Start games from other apps": shows the line for this platform with a Copy button. Nothing about single front ends.
 
 ## Documentation
 

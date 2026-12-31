@@ -43,7 +43,8 @@ public:
     static constexpr int min_press(gw::Action a) { return a >= gw::Action::GameA && a <= gw::Action::Alarm ? gw::Machine::kTickRate / 4 : gw::Machine::kTickRate / 15; }
     static constexpr int kMinRelease = gw::Machine::kTickRate / 30;
     std::atomic<float> volume{.7f};
-    const std::string& sound_error() const { return sound_error_; }
+    bool sound_known() const { return sound_known_; } // whether there is sound is known a little later than the game is there
+    const std::string& sound_error() const { return sound_error_; } // once it is known
 
 private:
     void loop();
@@ -87,6 +88,8 @@ private:
 
     SDL_AudioStream* audio_ = nullptr;
     std::string sound_error_;
+    std::atomic<bool> sound_known_{false};
+    void open_sound();
     std::atomic<int> starved_{0};         // times the sound card asked for more than there was
 
     // used by the thread only

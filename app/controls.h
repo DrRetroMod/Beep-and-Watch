@@ -17,6 +17,7 @@ enum Device { kKeys, kPad };
 
 // Controller sources: SDL_GamepadButton as it is, and each direction of each axis from kAxis on.
 constexpr int kAxis = 100;
+constexpr int kPress = 16000, kLetGo = 11000; // how far a stick or trigger counts as a button
 constexpr int axis_source(int axis, bool positive) { return kAxis + axis * 2 + positive; }
 
 bool two_player(const gw::GameInfo& g);
@@ -34,7 +35,8 @@ struct Controls {
     // `source` becomes the only binding of `slot`. Whatever had it before keeps its others, or gets a free one.
     // Returns the name of that slot, if any. A game without a name (""): all games.
     std::string assign(const gw::GameInfo& g, bool only_this, Device d, int slot, int source);
-    void reset(const std::string& game); // "": all games
+    void reset(const std::string& game);
+    bool changed(const std::string& game) const; // is there anything reset() would take away? // "": all games
     bool own(const std::string& game) const { return table_[0].count(game) || table_[1].count(game); }
     void load(const std::string& file);
     void save(const std::string& file) const;
@@ -56,6 +58,7 @@ int menu_button(int button, SDL_JoystickID which);
 extern bool (*built_in_pad)(SDL_Gamepad*);   // part of a handheld: often passes for an Xbox controller, so its names are not known
 std::map<std::string, int>& all_letters(); // controller -> Letters, to be kept
 std::string source_name(Device d, int source, SDL_Gamepad* pad = nullptr);
+void back_key_there(bool yes); // the device has a Back key of its own: no button is called that
 
 // Controllers SDL has no layout for get a usual one, so they work at once.
 void map_unknown(SDL_JoystickID id);

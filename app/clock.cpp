@@ -117,6 +117,65 @@ ClockFix set_clock(gw::Machine& m, int second) {
     return c ? move_clock(m, c, (second + 86400 - kAhead * 60) % 86400) : ClockFix{};
 }
 
+namespace {
+using Lit = std::vector<uint8_t>;
+Lit lit(const gw::Machine& m) {
+    Lit r;
+    for (int g = 0; g < gw::Machine::kMaxRows; g++) for (int b = 0; b < gw::Machine::kMaxCols; b++) for (int k = 0; k < 4; k++) r.push_back(m.segment_on(g, b, k));
+    return r;
+}
+// The display every eighth of a second for `n` of them; and all that was lit in that time
+std::vector<Lit> film(gw::Machine& m, int n) { std::vector<Lit> r; for (int i = 0; i < n; i++) { m.run(kStep); r.push_back(lit(m)); } return r; }
+Lit sum(const std::vector<Lit>& f) { Lit r = f.front(); for (auto& l : f) for (size_t i = 0; i < l.size(); i++) r[i] |= l[i]; return r; }
+} // namespace
+
+Press try_press(gw::Machine& m, gw::Action a) {
+    const auto& g = m.info();
+    const Clock* c = find(m);
+    const auto button = [&](gw::Action x) { for (int i = 0; i < g.input_count; i++) if (g.inputs[i].action == x) return i; return -1; };
+    const int key = button(a), time = button(gw::Action::Time), alarm = button(gw::Action::Alarm);
+    if (key < 0) return Press::Nothing;
+    for (int i = 0; i < g.input_count; i++) m.set_input(i, false);
+    const auto saved = m.save();
+    const auto back = [&] { m.restore(saved); for (int i = 0; i < g.input_count; i++) m.set_input(i, false); };
+    const auto press = [&](int b) { m.set_input(b, true); m.run(kSecond * 3 / 10); m.set_input(b, false); };
+
+    // With and without it
+    m.run(kSecond * 23 / 10);
+    const auto plain = film(m, 16);
+    back();
+    press(key);
+    m.run(kSecond * 2);
+    const auto with = film(m, 16);
+    const bool clock = a == gw::Action::Time && c && look_at(m, *c).shows;
+    back();
+    const auto now = c ? look_at(m, *c) : Look{};
+    if (!clock && (with == plain || (c && a == gw::Action::Time))) return now.shows ? Press::Free : Press::Nothing;
+
+    // Whether a round is running: not if the clock is on the display, or stands still because no button was ever pressed
+    if (now.shows || (c && !now.runs)) return Press::Free;
+    // nor while the alarm is being set: the way from the clock to there leads to this display (a few units have moving scenery there: they ask)
+    if (time >= 0 && alarm >= 0) {
+        press(time); m.run(kSecond * 2);
+        const auto here = sum(plain); // not longer: the units go back to the clock by themselves after a few seconds
+        bool same = false;
+        for (int i = 0; i < 4 && !same; i++) { press(alarm); m.run(kSecond * 2); same = sum(film(m, 16)) == here; } // each press may also switch the alarm on or off
+        back();
+        if (same) return Press::Free;
+    }
+    // nor if nothing moves and no button to play with does anything
+    const auto still = film(m, 96);
+    back();
+    bool moves = false;
+    for (auto& l : still) moves |= l != still.front();
+    for (int i = 0; i < g.input_count && !moves; i++) if (g.inputs[i].action < gw::Action::GameA) {
+        press(i);
+        for (auto& l : film(m, 12)) moves |= l != still.front();
+        back();
+    }
+    return moves ? Press::EndsRound : Press::Free;
+}
+
 bool show_time(gw::Machine& m, const std::function<bool()>& stop) {
     const Clock* c = find(m);
     const auto& g = m.info();

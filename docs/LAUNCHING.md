@@ -18,7 +18,7 @@ Beep & Watch has one way to be started with a game, and it is the usual one: han
 - **Windows and Linux:** the link works as an argument. These editions have no installer that could register it with the system.
 - **iPhone and iPad:** only the link. The game has to be in the app's library.
 
-In the app, **Settings > Start from other apps** shows the line for the device, to copy.
+In the app, **Settings > Start games from other apps** shows the line for the device, to copy.
 
 ## Files
 
@@ -38,7 +38,7 @@ A new game replaces the one that is running, which is saved first. If it is the 
 
 ## Leaving
 
-The menu of a game that was started from outside has **Close game**. The game is saved, and:
+**Exit game** in the menu saves the game. If it was started from outside:
 
 - on Android, the app closes and the front end is in front again
 - on Mac, Windows and Linux, the program ends

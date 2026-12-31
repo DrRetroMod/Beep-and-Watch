@@ -43,7 +43,7 @@ Up to version 0.0.4 the app was called Crystal32. See [Coming from Crystal32](#c
 
 ## Controls
 
-These are the standard controls. Change them for all games in the library under **Settings > Controls**, or in a game under **Menu > Controls**, for all games or just that one: choose a line, then press the key or button you want. If it was in use, the other function keeps its other buttons or gets a free one. **Standard controls** brings these back.
+These are the standard controls. Change them for all games in the library under **Settings > Controls**, or in a game under **Menu > Controls**, for all games or just that one: choose a line, then press the key or button you want. If it was in use, the other function keeps its other buttons or gets a free one. **Reset controls** brings these back, and asks first if you had changed any.
 
 They follow the unit, so that each thumb does what it did there.
 
@@ -56,9 +56,9 @@ They follow the unit, so that each thumb does what it did there.
 | Action | Space or Return | Any face button, L2, R2 |
 | Game A, Game B | 1, 2 | Start, Select |
 | Time, Alarm | 3, 4 | In the menu |
-| Reset (ACL) | Backspace | In the menu |
-| Menu, and one step back in it | Esc or O | Back on Android devices, or press left stick |
-| Next layout | L | Press right stick |
+| ACL (erase the high score) | Backspace | In the menu |
+| Open menu, and one step back in it | Esc or O | Back on Android devices, or press left stick |
+| Next screen layout | L | Press right stick |
 | Swap screens | Tab | Hold right stick |
 
 Some units need something of their own:
@@ -81,66 +81,67 @@ With a finger: touch and hold anywhere beside the unit's buttons to open the men
 
 Touch buttons are cut from the artwork of the device you are playing, with its printed labels. The button with three lines opens the menu. **Settings > Touch button style** changes them:
 
-- **Device controller** (standard): the device's colour, buttons, labels and logo spread over the whole display, with buttons of even size
-- **Device panels**: everything beside the device's screen, as it is on the device
+- **Like the device** (standard): the device's colour, buttons, labels and logo spread over the whole display, with buttons of even size
+- **Device side panels**: everything beside the device's screen, as it is on the device
 - **Plain**: simple circles with names
 
 Games whose artwork does not show all their buttons, and games without artwork, use the plain ones. If there is artwork, they have the device's colour behind them.
 
-More keys: V next artwork version, K button guide, M mute, - and = volume, F2 light or dark, F11 full screen.
+More keys: V next artwork version, K button names on screen, M mute, - and = volume, F2 light or dark, F11 full screen.
 
 ## The menu
 
 The game waits while the menu is open. It works with the D-pad, the keyboard, the mouse and touch. On a computer, move the mouse to see the menu button. On phones without a controller it stays in the corner.
 
 - **Restart game**: back to the time display, before Game A or Game B is chosen. The high score, the alarm and the clock are kept
-- **Screens**: see below
-- **Controls**: change any key or button. With a controller, **Show buttons** opens the drawing to try them, and **Letters on the controller** sets what is printed on it
-- **Settings**: import artwork, theme, unlit shapes, volume, touch buttons, button hints, buttons at the start
-- **Time** and **Alarm**: the unit's own buttons. After Alarm, the play buttons set the hour and the minute, as on the unit
-- **Reset (ACL)**: as if the batteries were new. It clears the high score and the alarm, so it always asks first, also when you press ACL on the unit or a key for it
-- **Game list**: leave the game, which is saved. In a game that another app started, this is **Close game**
+- **Screen layout**: see below
+- **Controls**: change any key or button, for this game or for all. With a controller, **Controller guide** opens the drawing to try the buttons, and **Button letters** sets what is printed on them
+- **Settings**: import artwork, light or dark mode, volume, touch buttons, button names on screen, and when the controller guide shows
+- **Show clock** and **Set alarm**: the unit's own TIME and ALARM buttons. After Set alarm, the play buttons set the hour and the minute, as on the unit. Use them before or after a round: during one, most units ignore both, which the app then says, and some end the round, so it asks first. The buttons on the unit itself do just what they did there
+- **Erase high score**: the unit's ACL button, as if the batteries were new. The alarm goes too, so it always asks first, also when you press ACL on the unit or a key for it
+- **Exit game**: leave the game, which is saved. If another app started it, you go back there
 
 Tap outside the menu, or press Back, to go on playing.
 
-The **button hints** are a quiet row with the names of the buttons this game uses, for the controller or keyboard you are holding. The picture makes room for it.
+**Button names on screen** is a quiet row with the names of the buttons this game uses, for the controller or keyboard you are holding. The picture makes room for it.
 
-## What each button does
+## Controller guide
 
 With a controller connected, a drawing of it shows the buttons the game uses, always as you have set them. It appears in the game list on the second display, when a game starts, and on the second display while the game is paused.
 
-- **Settings > Show buttons at start**: the first time for each game, every time, or never. Any button or tap closes it, and does nothing in the game. **Close by itself** does that after 3 or 5 seconds.
-- The names are those of your controller: Xbox, Nintendo or PlayStation. With several, the one used last counts. Where the app cannot know them, as on handhelds with buttons of their own, it shows only the places; **Letters on the controller** sets them.
-- In menus, A is OK and B is Back, wherever they are. On PlayStation and unknown controllers the lower button is OK and the right one Back. In games only the place of a button counts.
+- **Settings > Show controller guide**: the first time for each game, every time, or never. **Hide controller guide**: after 3 seconds, after 5 seconds, or on button press. A button or tap always closes it, and does nothing in the game.
+- The names are those of your controller: Xbox, Nintendo or PlayStation. With several, the one used last counts. Where the app cannot know them, as on handhelds with buttons of their own, it shows only the places; **Controls > Button letters** sets them. On devices with a Back key the small button is called Select, so that the two are not mixed up.
+- In menus, A is OK and B goes back, wherever they are. On PlayStation and unknown controllers the lower button is OK and the right one goes back. In games only the place of a button counts.
 
 ## The clock
 
-The units are clocks too. Beep & Watch sets each one to the time of your device, also after a reset or a journey to another time zone. A new unit shows all its LCD shapes until you press a button, like the real one. If you set a clock by hand, it stays as you set it until the game is opened again. **Settings > Set clocks automatically**, in the library, turns this off; then you set each clock yourself, and it keeps running while the app is closed.
+The units are clocks too. Beep & Watch sets each one to the time of your device, also after a reset or a journey to another time zone. A new unit shows all its characters at once until you press a button, like the real one. If you set a clock by hand, it stays as you set it until the game is opened again. **Settings > Set clocks automatically**, in the library, turns this off; then you set each clock yourself, and it keeps running while the app is closed.
 
 ## Settings in the library
 
-**Settings** at the top of the library has everything that is not about one game: the settings above, the screens for games with one screen and with two, controls for all games, artwork import, the game folders, the clocks, starting games from other apps, and updates. With the D-pad or arrows, go up from the first row of games to reach it. Removing a game folder only takes it out of the library; your files stay.
+**Settings** at the top of the library has everything that is not about one game: the settings above, the layout for one-screen games and for two-screen games, controls for all games, artwork import, the game folders, the clocks, starting games from other apps, and updates. With the D-pad or arrows, go up from the first row of games to reach it. Removing a game folder only takes it out of the library; your files stay.
 
-## Screens
+## Screen layout
 
-**Menu > Screens** has everything about where the picture goes, with a small drawing of the result. The game changes at once while you choose. Each game remembers its own; **Use for all** makes the current choice the standard for that kind of game. The library's settings have the same page for all games with one screen and for all with two.
+**Menu > Screen layout** has everything about where the picture goes, with a small drawing of the result. The game changes at once while you choose. Each game remembers its own; **Use for all one-screen games** or **Use for all two-screen games** makes the current choice the standard for that kind. The library's settings have the same page for each kind.
 
 | | Choices |
 |---|---|
 | One display | **Screen**: full screen, full screen with device, or whole device |
 | Two displays, game with one screen | **Top screen**: full screen, full screen with device, or whole device. **Bottom screen**: touch buttons, whole device, or nothing |
-| Two displays, fold-out game | **Game**: both on top, side by side on top, split at the hinge, or whole device. The last two at the same size on both displays, or as large as each allows |
+| Two displays, fold-out game | **Game screens**: both on top, side by side on top, one on each screen, or one on each screen with device |
 
-- **Full screen with device** puts the unit itself around the game's screen, as far as the display reaches. The screen keeps its place and size. It is for games with one screen, and on one display only without touch buttons.
-- **Background** is black or the app's colour, wherever no picture is.
+- **Full screen with device** puts the unit itself around the game's screen, as far as the display reaches. The screen keeps its place and size. On one display it is there only without touch buttons.
+- **Game size**, with one on each screen: the same on both, or as large as each display allows.
+- **Bottom screen size** corrects the lower half if the two do not match on your device. The app asks the system for the real size of the displays, and knows those of the AYN Thor.
+- **Background colour** is black or the same as the menus, wherever no picture is.
+- **Unlit characters** shows the shapes that are off, as on a real unit held to the light: off, faint or strong. It is for all games.
 - **Swap screens** exchanges the two displays, and **Use both screens** turns the second one off.
 - **Artwork version** is there when your artwork has other versions of the same picture, such as fan art or another colour.
 
-The button for the next layout goes through the choices for the game's own screen.
+The button for the next screen layout goes through the choices for the game's own screen.
 
 Side-by-side units (Mario Bros., Rain Shower, Life Boat) stay together on the game display, because their picture runs from one screen into the other. The rest works as for games with one screen.
-
-The app asks the system for the real size of the displays, and knows those of the AYN Thor. If the halves of a unit do not match on your device, use **Screens > Size of the lower half**.
 
 ## Updates
 

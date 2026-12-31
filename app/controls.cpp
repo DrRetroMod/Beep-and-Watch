@@ -321,6 +321,11 @@ void Controls::reset(const std::string& game) {
     else for (auto& t : table_) t.erase(game);
 }
 
+bool Controls::changed(const std::string& game) const {
+    for (auto& t : table_) if (game.empty() ? !t.empty() : t.count(game) > 0) return true;
+    return false;
+}
+
 void Controls::load(const std::string& file) {
     std::ifstream f(std::filesystem::u8path(file));
     for (std::string line; std::getline(f, line);) { // keys|pad GAME|* SLOT SOURCE...
@@ -431,11 +436,15 @@ static const char* other_name(int source, SDL_Gamepad* pad) {
     }
 }
 
+bool g_back_key = false;
+void back_key_there(bool yes) { g_back_key = yes; }
+
 std::string source_name(Device d, int source, SDL_Gamepad* pad) {
     if (d == kKeys) {
         const std::string n = SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(source), SDL_KMOD_NONE, false));
         return !n.empty() ? n : SDL_GetScancodeName(SDL_Scancode(source));
     }
+    if (source == SDL_GAMEPAD_BUTTON_BACK && g_back_key) return "Select"; // an Xbox 360 one calls it Back, but here that is another key
     if (const char* own = other_name(source, pad)) return own;
     switch (source) {
     case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_WEST: case SDL_GAMEPAD_BUTTON_NORTH:

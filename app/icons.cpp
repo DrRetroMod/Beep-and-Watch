@@ -20,8 +20,7 @@ const char* strokes(Icon i) {
     case Icon::Swap: return "L 8 4.5 8 19 L 4.5 8 8 4.5 L 8 4.5 11.5 8 L 16 5 16 19.5 L 12.5 16 16 19.5 L 16 19.5 19.5 16";
     case Icon::Restart: return "A 12 12.5 7.5 -50 240 P 3 12.6 6.9 18.6 1.4 19.8 9";
     case Icon::Reset: return "C 12 12 8.4 D 12 12 2.2"; // the hole for a pin
-    case Icon::Games: return "B 4 4 6.5 6.5 1.5 B 13.5 4 6.5 6.5 1.5 B 4 13.5 6.5 6.5 1.5 B 13.5 13.5 6.5 6.5 1.5";
-    case Icon::Close: return "L 6 6 18 18 L 18 6 6 18";
+    case Icon::Exit: return "L 11.5 4 5 4 L 5 4 5 20 L 5 20 11.5 20 L 10 12 20 12 L 16 8 20 12 L 16 16 20 12"; // out of the door
     case Icon::Theme: return "C 12 12 8 H 12 12 8";
     case Icon::Sun: return "D 12 12 4.2 L 12 2.6 12 4.8 L 12 19.2 12 21.4 L 2.6 12 4.8 12 L 19.2 12 21.4 12 L 5.4 5.4 6.9 6.9 L 17.1 17.1 18.6 18.6 L 5.4 18.6 6.9 17.1 L 17.1 6.9 18.6 5.4";
     case Icon::Moon: return "M 11 13 8.6 15.6 8.8 7.6";

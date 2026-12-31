@@ -98,6 +98,7 @@ bool Face::arrange_rounds(SDL_Renderer* r, GameView& v, const Want& want, SDL_FR
     flip_ = false;
     menu = sign_ = {};
     picture_.reset();
+    pixels_.reset();
     has_name = false;
     if (!load(r, v)) return false;
     groups_ = columns_;
@@ -360,11 +361,7 @@ void Face::paint_rounds(SDL_Renderer* r, GameView& v, std::vector<uint8_t>& pic,
             for (int i = 0; i < 3; i++) t[i] = p[i];
             t[3] = p[0] != q[0] || p[1] != q[1] || p[2] != q[2] ? 255 : 0;
         }
-        Texture tex(SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, x1 - x0, y1 - y0));
-        if (!tex) return;
-        SDL_UpdateTexture(tex.get(), nullptr, out.data(), (x1 - x0) * 4);
-        SDL_SetTextureBlendMode(tex.get(), SDL_BLENDMODE_BLEND);
-        downs_.push_back({in, {ox + x0, oy + y0, float(x1 - x0), float(y1 - y0)}, std::move(tex)});
+        downs_.push_back({in, {ox + x0, oy + y0, float(x1 - x0), float(y1 - y0)}, {x1 - x0, y1 - y0, std::move(out)}, {}});
     };
     size_t n = 0; // in the order of `hits`
     for (auto& o : rounds_) {

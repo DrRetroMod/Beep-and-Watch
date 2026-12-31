@@ -14,18 +14,29 @@ struct Helper {
     std::map<int, std::string> letters;       // of the face buttons, where known
     std::map<int, std::string> names;         // of the shoulders, Start, Select and the pressed sticks
     std::array<int, 4> faces{SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_EAST}; // which one is at the top, bottom, left and right
+    struct Own { std::string key, text; int src; };
+    std::vector<Own> row;                     // the app's own, for the row at the bottom: Back: Menu. src 0: not a button of the controller
     std::string key() const;                  // the same for two that look the same
 };
 struct HelperCheck { // what was drawn, for tests
-    struct Text { std::string what; SDL_FRect box; };
+    struct Text { std::string what; SDL_FRect box; bool on; };  // on: on a button
+    struct Part { std::string what; SDL_FRect box; float radius; };
     std::vector<Text> text;
+    std::vector<Part> parts;                  // everything drawn that is a button or a stick
+    std::vector<std::pair<SDL_FPoint, SDL_FPoint>> lines;
+    float unit = 0;                           // a hundredth of the width of the controller
+    bool below = false;                       // in the list: the buttons are below the names
+    int bent = 0;                             // lines that are not straight
+    bool row = false;                         // with the app's own buttons at the bottom
+    float letters = 1e9f;                     // size of the smallest letter in a button
     float smallest = 1e9f;                    // size of the smallest text
     SDL_FRect body{}, picture{};
 };
 Helper helper_for(const gw::GameInfo& g, const Controls& c, SDL_Gamepad* pad, bool back_key);
 // Draws it in `area`: names at its sides, or a list of them below it where there is little width. In the same area the
-// controller always has the same place and size. least: size of the smallest text. down: buttons that light up.
-void draw_helper(Gfx& g, const Helper& h, SDL_FRect area, float least, const std::set<int>& down = {}, HelperCheck* check = nullptr);
+// controller always has the same place and size. least: size of the smallest text; the letters in the buttons may be a quarter
+// smaller. down: buttons that light up. row: with the app's own buttons along the bottom.
+void draw_helper(Gfx& g, const Helper& h, SDL_FRect area, float least, const std::set<int>& down = {}, HelperCheck* check = nullptr, bool row = true);
 // For tests. Problems: what is wrong with a drawing, if anything. Mix: controls as somebody may have changed them.
 std::string helper_problems(const Helper& h, const Controls& c, const gw::GameInfo& g, const HelperCheck& k, SDL_FRect display, float least);
 void mix_controls(Controls& c, const gw::GameInfo& g, int round);

@@ -1,5 +1,5 @@
 // The play thread: quick taps, reset, saving, being away, and everything at once.
-// gw-runner-test ROMDIR [--clocks | --restart] [game ...]   (uses no sound card; also meant for -fsanitize=thread)
+// gw-runner-test ROMDIR [--clocks | --restart | --press] [game ...]   (uses no sound card; also meant for -fsanitize=thread)
 #include "../app/clock.h"
 #include "../app/runner.h"
 #include <chrono>
@@ -164,10 +164,57 @@ template <class F> static void returns(const gw::GameInfo& g, const F& fresh) {
     }
 }
 
+// Time and Alarm from the menu: what try_press() says has to be what the unit then does, and asking changes nothing.
+template <class F> static void presses(const gw::GameInfo& g, const F& fresh) {
+    const char* id = g.id;
+    constexpr int S = gw::Machine::kTickRate;
+    static const char* const names[] = {"free", "nothing", "ends"};
+    const int time = find(g, Action::Time), alarm = find(g, Action::Alarm), start = find(g, Action::GameA);
+    auto m = fresh(), spare = fresh();
+    const auto tap = [&](int i) { m->set_input(i, true); m->run(S * 3 / 10); m->set_input(i, false); m->run(S * 2); };
+    const auto lit = [&] { std::vector<bool> r; for (int x = 0; x < gw::Machine::kMaxRows; x++) for (int y = 0; y < gw::Machine::kMaxCols; y++) for (int z = 0; z < 4; z++) r.push_back(m->segment_on(x, y, z)); return r; };
+    const auto on_display = [&] { const auto k = m->save(); const bool r = set_clock(*m, 7 * 3600 + 11 * 60).what == ClockFix::Shown; m->restore(k); return r; };
+    bool may_ask = false; // the scenery moves in their alarm display, so that it cannot be told from a round
+    for (const char* x : {"gnw_smb", "gnw_smbn", "gnw_climber", "gnw_climbern", "gnw_dkjr", "gnw_fireatk", "gnw_squish"}) may_ask |= !std::strcmp(id, x);
+    std::string said;
+    const auto ask = [&](Action a, const char* where, bool round) {
+        if (find(g, a) < 0) return;
+        const auto was = m->save();
+        spare->restore(was);
+        const auto what = try_press(*spare, a);
+        expect(spare->save() == was, id, "asking changes nothing");
+        said += std::string(" ") + (a == Action::Time ? "T" : "A") + where + "=" + names[int(what)];
+        if (!round) { expect(what == Press::Free || (may_ask && !std::strcmp(where, "alarm")), id, (std::string("no question or message: ") + where).c_str()); return; }
+        // and now for real
+        m->run(S * 43 / 10); const auto p0 = lit(); m->restore(was);
+        m->set_input(find(g, a), true); m->run(S * 3 / 10); m->set_input(find(g, a), false); m->run(S * 4);
+        const bool other = lit() != p0, clock = a == Action::Time && on_display();
+        m->restore(was);
+        if (what == Press::Free) { // only right if the round was lost meanwhile: then nothing happens any more
+            bool moves = false;
+            for (int i = 0; i < 240; i++) { m->run(S / 8); moves |= lit() != p0; }
+            m->restore(was);
+            expect(!moves, id, (std::string("a round is running: ") + where).c_str());
+        }
+        if (what == Press::Nothing) expect((a == Action::Time || !other) && !clock, id, "said to do nothing");
+        if (what == Press::EndsRound) expect(clock || a == Action::Alarm, id, "said to end the round");
+    };
+    m->run(S * 4);
+    ask(Action::Time, "new", false); ask(Action::Alarm, "new", false);
+    tap(time); m->run(S * 3);
+    ask(Action::Time, "clock", false); ask(Action::Alarm, "clock", false);
+    if (alarm >= 0) { const auto k = m->save(); tap(alarm); ask(Action::Time, "alarm", false); ask(Action::Alarm, "alarm", false); m->restore(k); }
+    tap(start);
+    int at = 2;
+    for (int s : {3, 5, 8, 11, 15, 20, 25, 31, 38, 45}) { m->run(S * (s - at)); at = s; const auto w = std::to_string(s); ask(Action::Time, w.c_str(), true); ask(Action::Alarm, w.c_str(), true); }
+    std::printf("%s:%s\n", id, said.c_str());
+    std::fflush(stdout);
+}
+
 int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
-    const bool only_clocks = argc > 2 && !std::strcmp(argv[2], "--clocks"), only_returns = argc > 2 && !std::strcmp(argv[2], "--restart");
-    if (only_clocks || only_returns) { argv[2] = argv[1]; argv++; argc--; }
+    const bool only_clocks = argc > 2 && !std::strcmp(argv[2], "--clocks"), only_returns = argc > 2 && !std::strcmp(argv[2], "--restart"), only_presses = argc > 2 && !std::strcmp(argv[2], "--press");
+    if (only_clocks || only_returns || only_presses) { argv[2] = argv[1]; argv++; argc--; }
     if (argc < 2 || !SDL_Init(SDL_INIT_AUDIO)) return 2;
     std::vector<std::string> games(argv + 2, argv + argc);
     if (games.empty()) games = {"gnw_ball", "gnw_dkong", "gnw_zelda"};
@@ -179,6 +226,8 @@ int main(int argc, char** argv) {
         if (!rs) { std::printf("%s: cannot load\n", id.c_str()); return 2; }
         const auto fresh = [&] { auto m = std::make_unique<gw::Machine>(*g); m->load(rs->rom, rs->melody); return m; };
         const auto machine = [&](const std::vector<uint8_t>& saved) { auto m = fresh(); expect(m->restore({saved.begin() + 12, saved.end()}), id.c_str(), "restore"); return m; };
+        presses(*g, fresh);
+        if (only_presses) continue;
         returns(*g, fresh);
         if (only_returns) { std::printf("%s: restart done\n", id.c_str()); std::fflush(stdout); continue; }
         clocks(*g, fresh);

@@ -44,14 +44,6 @@ Runner::Runner(std::unique_ptr<gw::Machine> m, std::vector<uint8_t> st, bool tim
     // never come back with a button stuck down
     for (size_t i = 0; i < queue_.size(); i++) machine_->set_input(int(i), false);
 
-    const SDL_AudioSpec spec{SDL_AUDIO_F32, 1, kRate};
-    audio_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    if (audio_) {
-        const std::vector<float> silence(size_t(target_ * kRate));
-        SDL_PutAudioStreamData(audio_, silence.data(), int(silence.size() * 4));
-        SDL_SetAudioStreamGetCallback(audio_, wanted, this);
-        SDL_ResumeAudioStreamDevice(audio_);
-    } else sound_error_ = SDL_GetError();
     thread_ = std::thread([this] { loop(); });
 }
 
@@ -279,8 +271,24 @@ void Runner::restart_sound() {
     SDL_ResumeAudioStreamDevice(audio_);
 }
 
+// Takes a moment, now and then a second or more: on this thread, so that the picture does not wait for it.
+void Runner::open_sound() {
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, 1, kRate};
+    SDL_AudioStream* s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    const std::string error = s ? "" : SDL_GetError();
+    std::lock_guard<std::mutex> l(m_);
+    sound_error_ = error;
+    sound_known_ = true;
+    if (!(audio_ = s)) return;
+    const std::vector<float> silence(size_t(target_ * kRate));
+    SDL_PutAudioStreamData(audio_, silence.data(), int(silence.size() * 4));
+    SDL_SetAudioStreamGetCallback(audio_, wanted, this);
+    if (!paused_) SDL_ResumeAudioStreamDevice(audio_);
+}
+
 void Runner::loop() {
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+    open_sound();
     using Clock = std::chrono::steady_clock;
     auto last = Clock::now();
     bool gap = false; // coming back from a pause or from sleep

@@ -34,18 +34,18 @@ float pitch(const std::vector<HitArea>& all, const gw::RectF& cut, const gw::Gam
 
 }
 
-GameView* PlayScreen::unit_view() const { return shown_device_ ? v_.get() : unit_.get(); }
+GameView* PlayScreen::unit_view() const { return layout().device ? v_ : unit_; }
 
 // Whether the pictures of the unit are needed for the buttons, though it is not shown itself.
 bool PlayScreen::pieces_wanted() const {
-    if (a_.touch_look == App::TouchLook::Plain || shown_device_) return false;
-    return controller_display() || touch_needed(false) || (kind() == 1 && a_.touch_look == App::TouchLook::Unit);
+    if (shown_.style == App::TouchLook::Plain || layout().device) return false;
+    return controller_display() || touch_needed(false) || (kind() == 1 && shown_.style == App::TouchLook::Unit);
 }
 
 // The display, or part of it, as the face of the unit. False: these pictures do not have what it takes, or the look is another one.
 bool PlayScreen::face(SDL_FRect area, bool buttons, bool sides, const std::vector<SDL_FRect>& holes, const std::vector<SDL_FRect>& keep) {
     auto* v = unit_view();
-    if (a_.touch_look != App::TouchLook::Unit || !v || unit_busy_) return false;
+    if (shown_.style != App::TouchLook::Unit || !v || !v->unit_box()) return false;
     const float dpi = names_dpi();
     Face::Want w;
     w.area = {std::round(area.x), std::round(area.y), std::floor(area.w), std::floor(area.h)};
@@ -54,26 +54,41 @@ bool PlayScreen::face(SDL_FRect area, bool buttons, bool sides, const std::vecto
     w.sides = sides;
     w.holes = holes;
     w.keep = keep;
-    w.g = a_.g.get();
     w.two = two_ > 1;
-    std::string key = std::to_string(v->data->view) + " " + std::to_string(w.mm) + std::to_string(buttons) + std::to_string(sides) + std::to_string(shown_device_) + std::to_string(w.two);
+    w.hinge = kind() == 1 && layout().place == App::Place::Split && holes.size() == 1 && keep.empty();
+    std::string key = std::to_string(w.mm) + std::to_string(buttons) + std::to_string(sides) + std::to_string(layout().device) + std::to_string(w.two) + std::to_string(w.hinge);
     const auto add = [&](const SDL_FRect& b) { for (float f : {b.x, b.y, b.w, b.h}) key += " " + std::to_string(int(std::lround(f))); };
     add(w.area);
     for (auto& h : holes) add(h);
     key += "k";
     for (auto& k : keep) add(k);
-    if (face_no_.count(key)) return false;
-    if (key != face_key_) {
-        face_key_ = key;
-        face_ok_ = face_.plan(a_.r, *v, w, face_rest_) && face_.paint(a_.r, *v, sides && !shown_device_ ? lcds(face_rest_) : holes);
-        a_.mark("controller made");
-    }
-    if (!face_ok_) { if (face_no_.size() > 40) face_no_.clear(); face_no_.insert(key); face_key_.clear(); return false; }
+    const bool between = sides && !layout().device; // the LCDs go into it: where, depends on what it leaves
+    Lcds shape;
+    if (between) shape = lcds_shape();
+    const auto m = made(w, key, between ? &shape : nullptr);
+    if (m && !m->ok) return false;
     chips_.clear();
-    piece_hits_ = face_.hits;
-    pad_menu_on_ = a_.dual() ? 1 : 0;
-    pad_menu_ = face_.menu;
-    face_.draw(*a_.g, *v);
+    if (!m && probing_) { missing_++; missing_between_ += sides; face_rest_ = area; return true; }
+    if (m) { face_ = m->face; face_rest_ = m->rest; }
+    else if (face_) { // the one before stays until this one is ready, if it has the same place
+        const auto& f = face_->want();
+        if (f.area.x != w.area.x || f.area.y != w.area.y || f.area.w != w.area.w || f.area.h != w.area.h || f.buttons != buttons || f.sides != sides) face_.reset();
+    }
+    if (!face_ || fade_ < 1) {
+        const Color c = unit_colour();
+        a_.g->fill(w.area, c);
+        if (!probing_) printed(c, [&] { corner_menu(area, true); });
+        if (!face_) { // still being made: what can be used already is the way into the menu
+            piece_hits_.clear();
+            fade_ = 0;
+            face_rest_ = area;
+            return true;
+        }
+    }
+    piece_hits_ = face_->hits;
+    pad_menu_on_ = (kind() < 2) ? 1 : 0;
+    pad_menu_ = face_->menu;
+    face_->draw(*a_.g, *v, true, fade_);
     return true;
 }
 
@@ -81,7 +96,7 @@ bool PlayScreen::face(SDL_FRect area, bool buttons, bool sides, const std::vecto
 void PlayScreen::corner_menu(SDL_FRect all, bool draw) {
     const float dpi = names_dpi(), mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s, line = std::max(1.f, .34f * mm);
     const SDL_FRect b{std::round(all.x + 2 * mm), std::round(all.y + 2 * mm), 8.6f * mm, 5.8f * mm};
-    pad_menu_on_ = a_.dual() ? 1 : 0;
+    pad_menu_on_ = (kind() < 2) ? 1 : 0;
     pad_menu_ = {b.x - 1.7f * mm, b.y - 1.7f * mm, b.w + 3.4f * mm, b.h + 3.4f * mm};
     if (!draw) return;
     a_.g->outline(b, b.h / 2, line, theme.ink, theme.back);
@@ -89,7 +104,7 @@ void PlayScreen::corner_menu(SDL_FRect all, bool draw) {
 }
 
 void PlayScreen::controller(SDL_FRect all, SDL_FRect area) {
-    chips_on_ = a_.dual() ? 1 : 0;
+    chips_on_ = (kind() < 2) ? 1 : 0;
     if (face(all, true, false, {})) return;
     chips_.clear();
     piece_hits_.clear();
@@ -114,13 +129,13 @@ void PlayScreen::controller(SDL_FRect all, SDL_FRect area) {
     plain();
 }
 
-std::string PlayScreen::spots() const { return face_ok_ && !piece_hits_.empty() ? face_.spots() : ""; }
+std::string PlayScreen::spots() const { return face_ && !piece_hits_.empty() ? face_->spots() + " FAMILY: " + face_->family() + "; LEFT OUT: " + face_->left_out() : ""; }
 
 std::string PlayScreen::sizes() const {
     std::string r;
-    if (piece_hits_.empty() || face_.sizes.empty()) return "no device controller";
-    for (auto& s : face_.sizes) { char t[80]; std::snprintf(t, sizeof t, "%s%s %.1f", r.empty() ? "" : ", ", slot_name(*game_.info, slot_of(*game_.info, game_.info->inputs[s.input])).c_str(), s.w); r += t; }
-    if (!face_.has_name) r += ", NAME MISSING";
+    if (piece_hits_.empty() || !face_ || face_->sizes.empty()) return "no device controller";
+    for (auto& s : face_->sizes) { char t[80]; std::snprintf(t, sizeof t, "%s%s %.1f", r.empty() ? "" : ", ", slot_name(*game_.info, slot_of(*game_.info, game_.info->inputs[s.input])).c_str(), s.w); r += t; }
+    if (!face_->has_name) r += ", NAME MISSING";
     return r;
 }
 
@@ -216,11 +231,11 @@ std::vector<PlayScreen::Piece> PlayScreen::place_pieces(SDL_FRect& area, bool pa
 
 // The pieces in the look that was chosen, or in the next simpler one that fits. Returns whether there are any; otherwise there are plain buttons.
 bool PlayScreen::pieces(SDL_FRect& a, bool sides) {
-    if (a_.touch_look == App::TouchLook::Plain) return false;
+    if (shown_.style == App::TouchLook::Plain) return false;
     const bool own_display = kind() == 0 && !unit_below(); // the second display is there for them alone
     const auto place = [&] {
         std::vector<Piece> r;
-        if (a_.touch_look == App::TouchLook::Panels) r = place_pieces(a, true, !own_display, sides);
+        if (shown_.style == App::TouchLook::Panels) r = place_pieces(a, true, !own_display, sides);
         if (r.empty()) r = place_pieces(a, false, true, sides);
         if (r.empty() && sides) r = place_pieces(a, true, true, true); // one piece alone (Bomb Sweeper)
         return r;
@@ -254,20 +269,20 @@ bool PlayScreen::pieces(SDL_FRect& a, bool sides) {
 // For --key heldtest: compares the controller with and without each button held. Only the button itself may change.
 std::string PlayScreen::held_test() {
     auto* v = unit_view();
-    if (!v || !face_.ready() || face_.sizes.empty()) return "no device controller";
+    if (!v || !face_ || face_->sizes.empty()) return "no device controller";
     const auto& info = *game_.info;
     const float dpi = names_dpi(), mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s;
     int W = 0, H = 0;
-    for (auto& h : face_.hits) { W = std::max(W, int(h.box.x + h.box.w * 2)); H = std::max(H, int(h.box.y + h.box.h * 2)); }
+    for (auto& h : face_->hits) { W = std::max(W, int(h.box.x + h.box.w * 2)); H = std::max(H, int(h.box.y + h.box.h * 2)); }
     const auto picture = [&](int input) {
         std::vector<uint8_t> out;
         gw::Snapshot s;
         if (input >= 0) s.held[info.inputs[input].port] = uint8_t(info.inputs[input].mask);
-        (v_ ? v_.get() : v)->pretend(s);
+        base_->pretend(s);
         Texture target(SDL_CreateTexture(a_.r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, W, H));
         SDL_Texture* before = SDL_GetRenderTarget(a_.r);
         SDL_SetRenderTarget(a_.r, target.get());
-        face_.draw(*a_.g, *v);
+        face_->draw(*a_.g, *v);
         SDL_Surface* raw = SDL_RenderReadPixels(a_.r, nullptr);
         SDL_SetRenderTarget(a_.r, before);
         SDL_Surface* px = raw ? SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32) : nullptr;
@@ -279,13 +294,13 @@ std::string PlayScreen::held_test() {
     std::string bad;
     const auto up = picture(-1);
     int tried = 0;
-    for (auto& h : face_.hits) {
+    for (auto& h : face_->hits) {
         const auto down = picture(h.input);
         if (up.empty() || down.size() != up.size()) return "PROBLEM: no pictures";
         float size = 5;
-        for (auto& s : face_.sizes) if (s.input == h.input) size = s.w;
+        for (auto& s : face_->sizes) if (s.input == h.input) size = s.w;
         float x = h.box.x + h.box.w / 2, y = h.box.y + h.box.h / 2;
-        for (auto& s : face_.sizes) if (s.input == h.input && s.at.x >= 0) { x = s.at.x; y = s.at.y; }
+        for (auto& s : face_->sizes) if (s.input == h.input && s.at.x >= 0) { x = s.at.x; y = s.at.y; }
         int in = 0, out = 0;
         float far = 0;
         for (int b = 0; b < H; b++) for (int a = 0; a < W; a++) {
@@ -306,7 +321,7 @@ std::string PlayScreen::held_test() {
 std::string PlayScreen::touch_test() {
     const auto& info = *game_.info;
     std::string bad;
-    const bool window = !a_.dual() || (chips_on_ == 1) == a_.swapped(kind());
+    const bool window = !(kind() < 2) || (chips_on_ == 1) == swapped();
     const auto menu = pad_menu_on_ >= 0 ? pad_menu_ : menu_box();
     if (pad_menu_on_ >= 0) { // it opens the menu, and no button is on it
         for (auto& h : piece_hits_) if (SDL_HasRectIntersectionFloat(&h.box, &menu)) bad += " [the menu button is on a button]";
@@ -317,7 +332,7 @@ std::string PlayScreen::touch_test() {
         release_all();
     } else if (menu_stays() && window) for (auto& h : piece_hits_) if (SDL_HasRectIntersectionFloat(&h.box, &menu)) bad += " [the menu button is on a button]";
     if (menu_stays() && window && pad_menu_on_ < 0) for (auto& [b, n] : chips_) if (SDL_HasRectIntersectionFloat(&b, &menu)) bad += " [the menu button is on a button]";
-    std::string look = piece_hits_.empty() ? chips_.empty() ? "nothing" : "plain" : !face_.sizes.empty() ? "face" : "pieces";
+    std::string look = piece_hits_.empty() ? chips_.empty() ? "nothing" : "plain" : face_ && !face_->sizes.empty() ? "face" : "pieces";
     const int id = window ? 1 : 601;
     const float dpi = names_dpi(), mm = dpi > 0 ? dpi / 25.4f : 6.3f * a_.s;
     float play = 1e9f, minor_ = 1e9f;
@@ -345,11 +360,12 @@ std::string PlayScreen::touch_test() {
             at.push_back(p);
         }
         if (at.empty() && look == "face" && Face::rounds_game(info) && two_ < 2 && info.inputs[i].player == 1) continue; // one player: controller 2 can only pause
+        if (at.empty() && look == "face" && kind() == 1 && layout().place == App::Place::Split && (info.inputs[i].action == Action::Alarm || info.inputs[i].action == Action::Acl)) continue; // left out there: they are in the menu
         if (at.empty()) { bad += " [" + name + " missing]"; continue; }
         for (auto& p : at) {
             pointer(id, p.x, p.y, true, true);
             if (info.inputs[i].action == Action::Acl) { // asks, and is not pressed
-                if (!a_.panel || a_.panel->title.rfind("Reset ", 0) != 0 || !touches_.empty() || !held_.empty()) bad += " [" + name + " does not ask]";
+                if (!a_.panel || !a_.panel->erases || !touches_.empty() || !held_.empty()) bad += " [" + name + " does not ask]";
                 a_.panel.reset();
                 pointer(id, 0, 0, false);
                 pointer(id, p.x, p.y, true); // a finger that only slides over it

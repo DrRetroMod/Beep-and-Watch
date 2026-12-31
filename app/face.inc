@@ -2,8 +2,9 @@
 // kHotspots names) and may be generous: what does not belong to them is left out, as long as it touches the edge of the area.
 // The first entry of a part that names the game counts, with all others that have the same list; "" is every other game of the shell.
 // size: how large the button itself is there (its longer side, as a fraction of the width of the picture), mm: how large it should be.
-// down, right: moved by this much; zoom: drawn larger or smaller than the rest of its part.
-struct FaceSpot { float shape; const char* games; Part part; float x0, y0, x1, y1; float size = 0, mm = 0; uint16_t flags = 0; float down = 0, right = 0, zoom = 1; };
+// down, right: moved by this much; zoom: drawn larger or smaller than the rest of its part; turn: set straight, by this many degrees
+// (the area is then the one around its middle that is cut out after turning).
+struct FaceSpot { float shape; const char* games; Part part; float x0, y0, x1, y1; float size = 0, mm = 0; uint32_t flags = 0; float down = 0, right = 0, zoom = 1, turn = 0; };
 constexpr float kRound = 13, kCross = 26, kPill = 9;
 using P = Part;
 static const FaceSpot kFace[] = {
@@ -14,13 +15,14 @@ static const FaceSpot kFace[] = {
     {kWide, "dkjr", P::Left, .024f, .580f, .198f, .8685f, .047f, kRound}, {kWide, "dkjr", P::Left, .072f, .8740f, .198f, .9180f, .047f, kRound, 0, -.010f},
     {kWide, "bfightn climbern smbn", P::Left, .024f, .580f, .198f, .925f, .047f, kRound},
     {kWide, "mariocm", P::Left, .024f, .610f, .199f, .885f, .061f, kRound},
-    {kWide, "stennis", P::Right, .814f, .4950f, .974f, .5475f, .056f, kRound, 0, .010f}, {kWide, "stennis", P::Right, .814f, .5475f, .974f, .7075f, .056f, kRound, fOnly}, {kWide, "stennis", P::Right, .814f, .7085f, .974f, .8610f, .056f, kRound, fOnly, -.026f}, {kWide, "stennis", P::Right, .814f, .8562f, .974f, .925f, .056f, kRound, 0, -.026f},
+    {kWide, "stennis", P::Right, .862f, .4980f, .9050f, .5465f, .056f, kRound, 0, .1215f, -.0733f, .85f}, {kWide, "stennis", P::Right, .9110f, .4950f, .9410f, .5475f, .056f, kRound, 0, .0835f, -.1155f, .85f}, {kWide, "stennis", P::Right, .814f, .5475f, .974f, .7075f, .056f, kRound, fOnly},
+    {kWide, "stennis", P::Right, .814f, .7085f, .974f, .8610f, .056f, kRound, fOnly}, {kWide, "stennis", P::Right, .8430f, .8640f, .9160f, .9000f, .056f, kRound, 0, -.1125f, -.0723f, .85f}, {kWide, "stennis", P::Right, .9152f, .8530f, .9410f, .9150f, .056f, kRound, 0, -.0723f, -.1155f, .85f},
     {kWide, "tfish mariotj", P::Left, .022f, .607f, .192f, .893f, .069f, kRound}, {kWide, "tfish mariotj", P::Right, .808f, .624f, .980f, .893f, .069f, kRound},
     {kWide, "", P::Left, .026f, .605f, .186f, .885f, .069f, kRound}, {kWide, "", P::Right, .814f, .605f, .974f, .885f, .069f, kRound},
     {kWide, "tbridge", P::Small, .826f, .080f, .9140f, .450f, .047f, kPill}, {kWide, "", P::Small, .826f, .080f, .9095f, .450f, .047f, kPill}, {kWide, "tbridge", P::Tiny, .9140f, .105f, .973f, .395f}, {kWide, "", P::Tiny, .9095f, .105f, .973f, .395f},
     {kWide, "bfightn dkjr climbern smbn manhole mariotj", P::Logo, .030f, .095f, .186f, .315f}, {kWide, "mariocm", P::Logo, .030f, .115f, .186f, .337f}, {kWide, "tfish", P::Logo, .030f, .095f, .186f, .3190f}, {kWide, "", P::Logo, .030f, .110f, .180f, .385f},
     {kWide, "bfightn climbern smbn", P::Art, .022f, .335f, .199f, .585f}, {kWide, "dkjr", P::Art, .025f, .325f, .192f, .592f}, {kWide, "mariocm", P::Art, .025f, .334f, .192f, .608f}, {kWide, "manhole", P::Art, .022f, .345f, .192f, .545f},
-    {kWide, "mmouse", P::Art, .028f, .365f, .178f, .570f}, {kWide, "popeye stennis", P::Art, .028f, .383f, .178f, .597f}, {kWide, "tfish", P::Art, .024f, .3190f, .1955f, .6035f}, {kWide, "mariotj", P::Art, .022f, .325f, .192f, .595f},
+    {kWide, "mmouse", P::Art, .035f, .3720f, .166f, .5820f}, {kWide, "popeye stennis", P::Art, .028f, .383f, .178f, .597f}, {kWide, "tfish", P::Art, .024f, .3190f, .1955f, .6035f}, {kWide, "mariotj", P::Art, .022f, .325f, .192f, .595f},
     {kWide, "mariotj", P::Art2, .815f, .4250f, .965f, .6320f},
     // The names above the LCD. Where the face has another colour, they keep a piece of the frame around them
     {kWide, "bfightn", P::Name, 0.3720f, 0.1350f, 0.6380f, 0.2045f, 0, 0, fHard},
@@ -37,9 +39,11 @@ static const FaceSpot kFace[] = {
     {kWide, "", P::Name, .3000f, .1400f, .7000f, .2045f},
     {kWide, "", P::Base, .026f, .062f, .186f, .935f},
     // Silver and Gold: the names are above a ridge, the buttons below it
-    // Judge: the characters would cost the buttons a quarter of their size
-    {kGold, "judge", P::Left, .1030f, .5500f, .1600f, .5850f, .064f, kRound, 0, .010f}, {kGold, "judge", P::Left, .0835f, .5930f, .1800f, .7395f, .064f, kRound, fOnly}, {kGold, "judge", P::Left, .1000f, .7385f, .1600f, .7665f, .064f, kRound}, {kGold, "judge", P::Left, .0835f, .7665f, .1800f, .9150f, .064f, kRound, fOnly},
-    {kGold, "judge", P::Right, .8480f, .5500f, .9000f, .5850f, .064f, kRound, 0, .010f}, {kGold, "judge", P::Right, .8210f, .5930f, .9175f, .7395f, .064f, kRound, fOnly}, {kGold, "judge", P::Right, .8480f, .7385f, .9010f, .7665f, .064f, kRound}, {kGold, "judge", P::Right, .8210f, .7665f, .9175f, .9150f, .064f, kRound, fOnly},
+    // Judge: each figure beside its button, a little smaller than on the unit; the hammers are not joined to the hands
+    {kGold, "judge", P::Left, .0350f, .5200f, .1010f, .6280f, .064f, kRound, 0, .0165f, .0040f, .76f}, {kGold, "judge", P::Left, .0990f, .4885f, .1360f, .5497f, .064f, kRound, 0, .0314f, -.0088f, .70f}, {kGold, "judge", P::Left, .0350f, .7080f, .0985f, .8040f, .064f, kRound, fFlat, .0049f, .0043f, .76f},
+    {kGold, "judge", P::Right, .8995f, .5200f, .9620f, .6280f, .064f, kRound, 0, .0165f, -.0040f, .76f}, {kGold, "judge", P::Right, .8550f, .4900f, .9120f, .5510f, .064f, kRound, 0, .0309f, .0082f, .70f}, {kGold, "judge", P::Right, .9037f, .7080f, .9640f, .8040f, .064f, kRound, fFlat, .0049f, -.0060f, .76f},
+    {kGold, "judge", P::Left, .1030f, .5500f, .1600f, .5850f, .064f, kRound, 0, .010f}, {kGold, "judge", P::Left, .0835f, .5930f, .1800f, .7395f, .064f, kRound, fOnly}, {kGold, "judge", P::Left, .1000f, .7387f, .1600f, .7665f, .064f, kRound, fFine}, {kGold, "judge", P::Left, .0835f, .7665f, .1800f, .9150f, .064f, kRound, fOnly},
+    {kGold, "judge", P::Right, .8480f, .5500f, .9000f, .5850f, .064f, kRound, 0, .010f}, {kGold, "judge", P::Right, .8210f, .5930f, .9175f, .7395f, .064f, kRound, fOnly}, {kGold, "judge", P::Right, .8480f, .7387f, .9010f, .7665f, .064f, kRound, fFine}, {kGold, "judge", P::Right, .8210f, .7665f, .9175f, .9150f, .064f, kRound, fOnly},
     {kGold, "flagman lion manholeg", P::Left, .038f, .560f, .200f, .9395f, .064f, kRound}, {kGold, "flagman lion manholeg", P::Right, .795f, .560f, .961f, .9395f, .064f, kRound},
     {kGold, "", P::Left, .040f, .545f, .200f, .830f, .075f, kRound}, {kGold, "", P::Right, .795f, .545f, .960f, .830f, .075f, kRound},
     {kGold, "", P::Small, .4550f, .7120f, .5690f, .7680f, .052f, kPill, 0, .060f, .0146f}, {kGold, "", P::Small, .4550f, .8090f, .5690f, .9290f, .052f, kPill, fFlat | fOnly, 0, .0146f},
@@ -60,13 +64,18 @@ static const FaceSpot kFace[] = {
     {kFold, "bjack", P::Left, .034f, .7480f, .227f, .7835f, .055f, kRound, 0, .008f, 0, .76f}, {kFold, "bjack", P::Left, .087f, .7840f, .185f, .8530f, .055f, kRound}, {kFold, "bjack", P::Left, .087f, .8570f, .185f, .9288f, .055f, kRound, 0, -.0135f}, {kFold, "bjack", P::Left, .034f, .9290f, .227f, .9597f, .055f, kRound, 0, -.0195f, 0, .76f},
     {kFold, "bjack", P::Right, .773f, .7480f, .966f, .7835f, .055f, kRound, 0, .008f, 0, .76f}, {kFold, "bjack", P::Right, .820f, .7840f, .918f, .8530f, .055f, kRound}, {kFold, "bjack", P::Right, .820f, .8570f, .918f, .9288f, .055f, kRound, 0, -.0135f}, {kFold, "bjack", P::Right, .773f, .9290f, .966f, .9597f, .055f, kRound, 0, -.0195f, 0, .76f},
     {kFold, "pinball", P::Left, .0600f, .790f, .1900f, .925f, .073f, kRound, fHard}, {kFold, "pinball", P::Right, .8030f, .790f, .9330f, .925f, .073f, kRound, fHard},
-    {kFold, "pinball", P::Small, .7790f, .538f, .8955f, .735f, .047f, kPill, fHard}, {kFold, "pinball", P::Logo, .0295f, .535f, .2290f, .700f, 0, 0, fHard},
-    {kFold, "bjack", P::Small, .800f, .545f, .8980f, .728f, .047f, kPill, fSecond}, {kFold, "bjack", P::Tiny, .8980f, .575f, .950f, .692f, 0, 0, fSecond}, {kFold, "bjack", P::Logo, .038f, .537f, .221f, .690f, 0, 0, fHard},
-    {kFold, "gcliff squish zelda", P::Small, .815f, .540f, .8975f, .723f, .047f, kPill}, {kFold, "", P::Small, .815f, .540f, .8975f, .728f, .047f, kPill}, {kFold, "pinball", P::Tiny, .8965f, .588f, .9585f, .686f, 0, 0, fHard}, {kFold, "", P::Tiny, .8975f, .560f, .958f, .692f},
+    // Pinball: its small buttons and names lie at a slant between lines: each on its own, the names straight below them
+    {kFold, "pinball", P::Small, .8300f, .5622f, .8882f, .5938f, .047f, kPill, fHard | fPill | fSecond}, {kFold, "pinball", P::Small, .8300f, .6150f, .8882f, .6464f, .047f, kPill, fHard | fPill | fSecond}, {kFold, "pinball", P::Small, .8300f, .6677f, .8882f, .6993f, .047f, kPill, fHard | fPill | fSecond},
+    {kFold, "pinball", P::Small, .7828f, .6050f, .8562f, .6215f, .047f, kPill, fSecond, -.0107f, .0398f, 1, 18.5f}, {kFold, "pinball", P::Small, .7826f, .6560f, .8560f, .6724f, .047f, kPill, fSecond, -.0096f, .0398f, 1, 18.5f}, {kFold, "pinball", P::Small, .7991f, .7073f, .8437f, .7207f, .047f, kPill, fSecond, -.0066f, .0377f, 1, 18.5f},
+    {kFold, "pinball", P::Tiny, .9129f, .5963f, .9318f, .6117f, 0, 0, fHard | fPill | fSecond}, {kFold, "pinball", P::Tiny, .9124f, .6490f, .9321f, .6650f, 0, 0, fHard | fPill | fSecond},
+    {kFold, "pinball", P::Tiny, .8980f, .6152f, .9452f, .6286f, 0, 0, fSecond, -.0019f, .0008f, 1, 18.5f}, {kFold, "pinball", P::Tiny, .9076f, .6678f, .9373f, .6808f, 0, 0, fSecond, -.0013f, 0, 1, 18.5f},
+    {kFold, "pinball", P::Logo, .0712f, .5745f, .1808f, .6500f, 0, 0, fHard}, {kFold, "pinball", P::Second, .800f, .726f, .950f, .785f, 0, 0, fRow | fLine},
+    {kFold, "bjack", P::Small, .800f, .545f, .8980f, .728f, .047f, kPill, fSecond}, {kFold, "bjack", P::Tiny, .8980f, .575f, .950f, .692f, 0, 0, fSecond}, {kFold, "bjack", P::Logo, .0715f, .5770f, .1825f, .6500f, 0, 0, fHard},
+    {kFold, "gcliff squish zelda", P::Small, .815f, .540f, .8975f, .723f, .047f, kPill}, {kFold, "", P::Small, .815f, .540f, .8975f, .728f, .047f, kPill}, {kFold, "", P::Tiny, .8975f, .560f, .958f, .692f},
     {kFold, "dkong2 ghouse", P::Name, .3670f, .0562f, .6255f, .0984f, 0, 0, fHard | fPill | fClear},
     {kFold, "", P::Name, .3670f, .0562f, .6255f, .0984f, 0, 0, fHard | fPill},
     {kFold, "", P::Logo, .050f, .558f, .205f, .668f},
-    {kFold, "bsweep gcliff", P::Art, .040f, .662f, .224f, .779f}, {kFold, "mickdon", P::Art, .034f, .655f, .223f, .772f}, {kFold, "sbuster", P::Art, .080f, .725f, .180f, .803f}, {kFold, "zelda", P::Art, .034f, .655f, .226f, .758f},
+    {kFold, "bsweep gcliff", P::Art, .040f, .662f, .224f, .779f}, {kFold, "mickdon", P::Art, .034f, .6560f, .223f, .7475f}, {kFold, "sbuster", P::Art, .080f, .725f, .180f, .803f}, {kFold, "zelda", P::Art, .034f, .655f, .226f, .758f},
     {kFold, "bsweep", P::Art2, .8165f, .787f, .9195f, .8945f}, {kFold, "gcliff", P::Art2, .790f, .7140f, .960f, .8040f}, {kFold, "sbuster", P::Art2, .820f, .728f, .930f, .803f}, {kFold, "zelda", P::Art2, .785f, .723f, .955f, .802f},
     {kFold, "dkong", P::Base, .046f, .655f, .220f, .738f}, {kFold, "dkong", P::Second, .048f, .755f, .210f, .945f, 0, 0, fEach},
     {kFold, "opanic", P::Base, .034f, .655f, .226f, .735f}, {kFold, "opanic", P::Second, .048f, .755f, .210f, .945f, 0, 0, fEach},
@@ -91,11 +100,11 @@ static const FaceSpot kFace[] = {
     {kCrystal, "", P::Logo, .800f, .075f, .930f, .225f}, {kCrystal, "", P::Name, .7485f, .225f, .974f, .588f}, {kCrystal, "", P::Base, .028f, .420f, .248f, .930f},
     // Panorama Screen
     {kPanorama, "dkcirc mmousep", P::Left, .145f, .632f, .345f, .768f, .105f, kRound, fSecond},
-    {kPanorama, "dkjrp", P::Left, .145f, .6340f, .3660f, .786f, .170f, kCross, fSecond | fFlat},
+    {kPanorama, "dkjrp", P::Left, .1500f, .6425f, .3545f, .7885f, .170f, kCross, fSecond | fFlat},
     {kPanorama, "", P::Left, .145f, .6400f, .3580f, .756f, .169f, kCross, fSecond | fFlat}, {kPanorama, "", P::Right, .652f, .632f, .855f, .768f, .105f, kRound, fSecond},
     {kPanorama, "", P::Small, .4640f, .7938f, .8640f, .9210f, .051f, kPill},
     {kPanorama, "", P::Tiny, .5850f, .9225f, .6500f, .972f, 0, 0, 0, 0, .097f}, {kPanorama, "", P::Tiny, .6650f, .9225f, .7620f, .972f, 0, 0, 0, .042f},
-    {kPanorama, "", P::Logo, .130f, .864f, .476f, .947f}, {kPanorama, "mbaway", P::Name, .350f, .6440f, .665f, .7918f, 0, 0, fSecond | fFlat}, {kPanorama, "", P::Name, .350f, .6440f, .665f, .7885f, 0, 0, fSecond | fFlat},
+    {kPanorama, "", P::Logo, .132f, .8700f, .2540f, .9455f}, {kPanorama, "mbaway", P::Name, .350f, .6440f, .665f, .7918f, 0, 0, fSecond | fFlat}, {kPanorama, "", P::Name, .350f, .6440f, .665f, .7885f, 0, 0, fSecond | fFlat},
     {kPanorama, "", P::Base, .140f, .812f, .460f, .864f}, {kPanorama, "", P::Second, .350f, .760f, .390f, .786f, 0, 0, fUnder},
     // Super Color
     {kSuper, "ssparky", P::Right, .640f, .742f, .930f, .892f, .145f, kRound, fFlat},
@@ -128,30 +137,48 @@ struct FaceFamily {
     SDL_FPoint name;                // where its middle should be, as fractions of the display; y 0: in the middle of the free space
     float logo, logo_h; SDL_FPoint logo_at; // width of the logo's plate
     float art; SDL_FPoint art_at;   // a square for the character
+    SDL_FPoint pair{}, pair_at[2]{}; // a box of this size instead, for each of two characters or, with one place, for one that is wide
 };
 static const std::vector<FaceFamily> kFamilies = {
     {kGold, "ball vermin fires helmet", {-11.3f, -16.5f, 8.9f, 9.3f}, {-10.7f, -16.5f, 11.3f, 9.3f}, {-26.5f, -11.1f, 23.2f, 5.7f}, {-3.3f, -7.9f, 11.4f, 4.1f}, {}, {}, 0, 0, false, 0, {{-11.3f, -16.5f, 10.7f, -9.5f}},
         15, 5.2f, 0, 23, 5.4f, {.5f, 0}, 13.5f, 11.8f, {.5f, 0}, 0, {}},
-    {kGold, "flagman judge manholeg lion", {-17.6f, -26.7f, 9.5f, 24.4f}, {-9.9f, -26.7f, 17.6f, 24.4f}, {-26.5f, -11.1f, 23.2f, 5.7f}, {-3.3f, -7.9f, 11.4f, 4.1f}, {}, {}, 0, 0, false, 0, {{-17.6f, -26.7f, 5.3f, -20}, {-17.6f, -20, -8, 24.4f}},
+    {kGold, "flagman manholeg lion", {-17.6f, -26.7f, 9.5f, 24.4f}, {-9.9f, -26.7f, 17.6f, 24.4f}, {-26.5f, -11.1f, 23.2f, 5.7f}, {-3.3f, -7.9f, 11.4f, 4.1f}, {}, {}, 0, 0, false, 0, {{-17.6f, -26.7f, 5.3f, -20}, {-17.6f, -20, -8, 24.4f}},
         13, 3.6f, 0, 18.2f, 3.8f, {.5f, 0}, 13, 11.3f, {.5f, 0}, 0, {}},
+    // The hammers reach higher than anything of the others: laid out by itself, with the same sizes
+    {kGold, "judge", {}, {}, {-26.5f, -11.1f, 23.2f, 5.7f}, {-3.3f, -7.9f, 11.4f, 4.1f}, {}, {}, 0, 0, false, 0, {},
+        13, 3.6f, 0, 18.2f, 3.8f, {.5f, 0}, 13, 11.3f, {.5f, .64f}, 0, {}},
     {kWide, "chef fire octopus pchute popeye tbridge tfish mariotj", {-13.1f, -9.4f, 9.3f, 17.6f}, {-11.3f, -9.4f, 13.1f, 17.6f}, {-22.9f, -4.7f, 22.9f, 8.6f}, {-8, -1.3f, 2.4f, 3.5f}, {-6.7f, -17.9f, 7.9f, 21.7f}, {-2.7f, -8.1f, 2.9f, 3.5f}, 15.8f, 5.2f, false, 0, {{-13.1f, 10, 11.3f, 17.6f}},
-        15, 4.8f, 5.6f, 46.5f, 5.8f, {.5f, 0}, 13.5f, 14.3f, {.5f, 0}, 13, {.5f, 0}},
+        15, 4.8f, 5.6f, 46.5f, 5.8f, {.5f, 0}, 13.5f, 14.3f, {.5f, 0}, 13, {.5f, 0}, {11.5f, 14}, {{.10f, .36f}, {.90f, .36f}}},
+    {kWide, "stennis", {-9.4f, -9.4f, 9.3f, 17.6f}, {-23.8f, -20.6f, 9.8f, 20.8f}, {-22.9f, -4.7f, 22.9f, 8.6f}, {-8, -1.3f, 2.4f, 3.5f}, {-6.7f, -17.9f, 7.9f, 21.7f}, {-2.7f, -8.1f, 2.9f, 3.5f}, 15.8f, 5.2f, false, 0, {},
+        13, 3.8f, 0, 32, 4.4f, {.30f, .32f}, 12, 12.7f, {.40f, .55f}, 14, {.40f, .84f}},
     {kWide, "egg mmouse fireatk manhole", {-19.8f, -24.9f, 10.2f, 24.4f}, {-10.2f, -24.9f, 19.8f, 24.4f}, {-22.9f, -4.7f, 22.9f, 8.6f}, {-8, -1.3f, 2.4f, 3.5f}, {-6.7f, -17.9f, 7.9f, 21.7f}, {-2.7f, -8.1f, 2.9f, 3.5f}, 15.8f, 5.2f, false, 0, {{-19.8f, -24.9f, -7, 24.4f}},
         13, 3.6f, 4, 21.4f, 4, {.5f, 0}, 12, 12.7f, {.5f, 0}, 12, {.5f, 0}},
     {kWide, "dkjr climbern bfightn smbn mariocm", {-22.3f, -22.7f, 22.6f, 29.8f}, {-9.1f, -8.9f, 9.1f, 15.6f}, {-22.9f, -4.7f, 22.9f, 8.6f}, {-8, -1.3f, 2.4f, 3.5f}, {-6.7f, -17.9f, 7.9f, 21.7f}, {-2.7f, -8.1f, 2.9f, 3.5f}, 15.8f, 5.2f, false, 0, {{-9.6f, -22.7f, 9.9f, 20}, {-22.3f, -9.3f, 22.6f, 9.6f}, {-18.2f, 17, 18.2f, 29.8f}},
-        13, 5, 5, 36.5f, 5.1f, {.70f, .33f}, 11, 9.6f, {.66f, .82f}, 0, {}},
+        13, 5, 5, 36.5f, 5.1f, {.70f, .33f}, 11, 9.6f, {.60f, .82f}, 0, {}, {14.5f, 10}, {{.875f, .885f}}},
     {kCrystal, "smb climber bfight", {-21.1f, -23, 23.4f, 22.6f}, {-7.6f, -7.6f, 7.3f, 12.4f}, {-25.1f, -5.2f, 24.2f, 5.6f}, {-6.8f, -2.6f, 14, 2.6f}, {}, {}, 0, 0, true, 0, {{-9.8f, -23, 9.8f, 22.6f}, {-21.1f, -8, 23.4f, 14.5f}},
         13, 0, 0, 22, 11.2f, {.83f, .39f}, 11, 9.7f, {.55f, .39f}, 0, {}},
-    {kFold, "dkong dkong2 ghouse gcliff zelda bsweep", {-15.5f, -19.4f, 14.7f, 21.9f}, {-8.7f, -17.1f, 9, 15.7f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 2.6f, {},
-        13, 0, 5.6f, 27.6f, 5.7f, {.50f, 0}, 10.5f, 9.2f, {.12f, .23f}, 13, {.76f, .72f}},
-    {kFold, "opanic sbuster", {-10.5f, -8.8f, 9, 17.1f}, {-9.8f, -8.8f, 10.5f, 17.1f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 2.6f, {},
-        15, 0, 7, 35, 7.2f, {.50f, 0}, 10.5f, 9.2f, {.12f, .23f}, 12, {.5f, .75f}},
-    {kFold, "squish mickdon", {-15.9f, -21.7f, 13.1f, 23}, {-15.4f, -6.8f, 18.2f, 22.2f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 0, {},
-        13, 0, 6.4f, 32, 6.6f, {.62f, .33f}, 10.5f, 9.2f, {.12f, .23f}, 0, {}},
+    {kFold, "dkong dkong2 ghouse", {-15.5f, -19.4f, 14.7f, 21.9f}, {-8.7f, -17.1f, 9, 15.7f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 2.6f, {},
+        13, 0, 5.6f, 27.6f, 5.7f, {.50f, 0}, 10.5f, 9.2f, {.12f, .23f}, 0, {}},
+    {kFold, "gcliff zelda", {-15.5f, -19.4f, 14.7f, 21.9f}, {-8.7f, -8.4f, 9, 15.7f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 2.6f, {},
+        13, 0, 5.6f, 27.6f, 5.7f, {.50f, 0}, 10.5f, 9.2f, {.12f, .23f}, 0, {}, {14, 14}, {{.58f, .62f}, {.84f, .37f}}},
+    {kFold, "bsweep", {-15.5f, -19.4f, 14.7f, 21.9f}, {-8.7f, -17.1f, 9, 15.7f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 2.6f, {},
+        13, 0, 5.6f, 27.6f, 5.7f, {.50f, 0}, 10.5f, 9.2f, {.12f, .23f}, 0, {}, {18, 10}, {{.56f, .62f}, {.835f, .62f}}},
+    {kFold, "opanic", {-10.5f, -8.8f, 9, 17.1f}, {-9.8f, -8.8f, 10.5f, 17.1f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 2.6f, {},
+        15, 0, 7, 35, 7.2f, {.50f, 0}, 10.5f, 9.2f, {.12f, .23f}, 0, {}},
+    {kFold, "sbuster", {-10.5f, -8.8f, 9, 17.1f}, {-9.8f, -8.8f, 10.5f, 17.1f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 0, {},
+        15, 0, 7, 35, 7.2f, {.50f, 0}, 10.5f, 9.2f, {.5f, .70f}, 0, {}, {13, 13}, {{.11f, .35f}, {.89f, .35f}}},
+    {kFold, "squish", {-15.9f, -21.7f, 13.1f, 23}, {-15.4f, -6.8f, 18.2f, 22.2f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 0, {},
+        13, 0, 6.4f, 32, 6.6f, {.66f, .33f}, 10.5f, 9.2f, {.12f, .23f}, 0, {}},
+    {kFold, "mickdon", {-15.9f, -14.6f, 13.1f, 23}, {-15.4f, -6.8f, 18.2f, 22.2f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 0, {},
+        13, 0, 6.4f, 32, 6.6f, {.66f, .33f}, 10.5f, 9.2f, {.12f, .23f}, 0, {}, {17, 9.6f}, {{.31f, .28f}}},
+    {kFold, "pinball", {-11.9f, -12.6f, 11.9f, 18.1f}, {-11.9f, -12.6f, 11.9f, 18.1f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 0, {},
+        13, 0, 6.4f, 32, 6.6f, {.50f, 0}, 10.5f, 9.2f, {.12f, .23f}, 0, {}},
+    {kFold, "bjack", {-16, -24, 16, 25.4f}, {-16, -24, 16, 25.4f}, {-21.7f, -4.6f, 21.7f, 8}, {-6.5f, -1.3f, 1.8f, 2.8f}, {-6.8f, -17, 6.7f, 20.2f}, {-2.1f, -7.9f, 2, 2.8f}, 14.9f, 4.6f, false, 0, {{-16, -24, 16, -17}, {-9.5f, -24, 9.5f, 25.4f}, {-16, 17.6f, 16, 25.4f}},
+        13, 0, 5, 21, 5.2f, {.50f, .42f}, 10.5f, 9.2f, {.50f, .60f}, 0, {}},
     {kPair, "mario lboat rshower", {}, {}, {-17.6f, -6.1f, 16.4f, 11.3f}, {-1.1f, -.9f, 6.8f, 4.4f}, {}, {}, 0, 0, false, 0, {},
         15, 0, 0, 27, 6.8f, {.36f, .405f}, 20, 6.3f, {.70f, .405f}, 0, {}},
     {kPanorama, "dkcirc mmousep dkjrp popeyep mbaway snoopyp", {}, {}, {-32.9f, -17.7f, 32.8f, 13.3f}, {-3.9f, -1.2f, 3.8f, 9.6f}, {}, {}, 0, 0, false, 0, {},
-        13, 0, 0, 27, 17, {.5f, 0}, 15, 4.5f, {.5f, 0}, 0, {}},
+        13, 0, 0, 27, 17, {.5f, 0}, 5.1f, 4.4f, {.0968f, .428f}, 0, {}},
     {kTable, "mariocmt", {}, {}, {-20.6f, -2.5f, 18.6f, 5.6f}, {-5, -1, 4.3f, 8.6f}, {}, {}, 0, 0, false, 0, {},
         13, 0, 0, 54, 12.3f, {.5f, 0}, 0, 0, {}, 0, {}},
     {kSuper, "cgrab ssparky", {}, {}, {-36.9f, -5.4f, 38.3f, 10.3f}, {}, {}, {}, 0, 0, false, 0, {},

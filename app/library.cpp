@@ -45,7 +45,7 @@ void LibraryScreen::event(const SDL_Event& e) {
         case SDL_SCANCODE_LEFT: settings_event(SDL_GAMEPAD_BUTTON_DPAD_LEFT); break;
         case SDL_SCANCODE_RIGHT: settings_event(SDL_GAMEPAD_BUTTON_DPAD_RIGHT); break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: if (!e.key.repeat) settings_event(SDL_GAMEPAD_BUTTON_SOUTH); break;
-        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: if (!e.key.repeat) settings_event(SDL_GAMEPAD_BUTTON_EAST); break;
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: case SDL_SCANCODE_BACKSPACE: if (!e.key.repeat) settings_event(SDL_GAMEPAD_BUTTON_EAST); break;
         default: break;
         }
         return;
@@ -68,9 +68,15 @@ void LibraryScreen::event(const SDL_Event& e) {
         const float d = e.tfinger.dy * a_.h;
         target_ -= d; scroll_ = target_;
         fling_ = fling_ * .4f - d * .6f;
+        if (std::abs(fling_) > 3 * a_.s) aim_.clear(); // scrolling
         break;
     }
-    case SDL_EVENT_FINGER_DOWN: fling_ = 0; target_ = scroll_; break;
+    case SDL_EVENT_FINGER_DOWN:
+        fling_ = 0; target_ = scroll_;
+        by_finger_ = true;
+        aim_.clear();
+        for (auto& [box, id] : cards_) if (const SDL_FPoint p{e.tfinger.x * a_.w, e.tfinger.y * a_.h}; SDL_PointInRectFloat(&p, &box)) aim_ = id;
+        break;
     case SDL_EVENT_FINGER_UP: target_ += fling_ * 10; fling_ = 0; break;
     case SDL_EVENT_TEXT_INPUT:
         if (e.text.text[0] != ' ' || !search_.empty()) { search_ += e.text.text; sel_ = 0; target_ = 0; }
@@ -116,7 +122,7 @@ void LibraryScreen::head_buttons(float right, float y) {
     const float size = std::round(20 * s), text = 15 * s, words = w > b.h ? 7 * s + a_.g->text_width("Settings", text, Weight::SemiBold) : 0, x = b.x + (b.w - size - words) / 2;
     a_.g->icon(Icon::Settings, x, b.y + (b.h - size) / 2, size, on ? theme.back : theme.ink);
     if (words > 0) a_.g->text("Settings", x + size + 7 * s, b.y + (b.h - text) / 2, text, on ? theme.back : theme.ink, Weight::SemiBold);
-    if (hit) { a_.clicked = false; open_settings(); list_.shut = a_.pressed; }
+    if (hit) { a_.clicked = false; open_settings(); }
     if (a_.mode_button({b.x - 44 * s, y, 36 * s, 36 * s}, head_ == Head::Mode)) { a_.clicked = false; a_.toggle_mode(); }
 }
 
@@ -141,6 +147,19 @@ void LibraryScreen::welcome() {
 
 bool LibraryScreen::tick(float dt) {
     a_.thumbs_tick(near_);
+    // The game highlighted for a moment is read already, so that it opens at once
+    const auto list = visible();
+    if (sel_ != sel_was_) by_mouse_ = by_finger_ = false;
+    sel_was_ = sel_;
+    if (scroll_ != target_) aim_.clear();
+    const Entry* e = nullptr;
+    if (list.empty() || settings_open() || a_.panel || a_.scanning || a_.importing || !a_.asks.empty()) {}
+    else if (by_finger_) e = aim_.empty() ? nullptr : a_.entry(aim_); // a tap opens at once: it begins when the finger goes down
+    else if (by_mouse_ && !hot_.empty()) e = a_.entry(hot_);
+    else e = &a_.games[size_t(list[size_t(std::clamp(sel_, 0, int(list.size()) - 1))])];
+    if (!e || rest_on_ != e->info->id) { if (!rest_on_.empty() || rest_ < 0) PlayScreen::forget(a_); rest_ = 0; rest_on_ = e ? e->info->id : ""; }
+    else if (scroll_ != target_ || reveal_ || a_.thumbs_busy()) { if (rest_ > 0) rest_ = 0; }
+    else if (rest_ >= 0 && (rest_ += dt) > (by_finger_ ? 0 : by_mouse_ ? .12f : .3f)) { rest_ = -1; PlayScreen::prepare(a_, *e); }
     bool news = edit_.tick(dt) || scroll_ != target_ || reveal_ || (a_.dual() && a_.second_dirty);
     if (!a_.message.empty() && !a_.games.empty() && !a_.scanning && !a_.importing && (a_.message_time += dt) > 8) { a_.message.clear(); news = true; }
     return news;
@@ -155,7 +174,7 @@ void LibraryScreen::frame(float dt) {
     library_frame(dt);
     a_.clicked = c; a_.pressed = p; a_.mx = x; a_.my = y;
     a_.g->fill({0, 0, a_.w, a_.h}, {theme.back.r, theme.back.g, theme.back.b, 170});
-    if (edit_.open) { edit_.frame(); if (!edit_.open) { list_.shut = true; a_.redraw(); } }
+    if (edit_.open) { edit_.frame(); if (!edit_.open) a_.redraw(); }
     else settings_frame();
     a_.toast();
 }
@@ -188,6 +207,8 @@ void LibraryScreen::library_frame(float dt) {
 
     bool all = true;
     near_.clear();
+    cards_.clear();
+    std::string under;
     for (int i = 0; i < int(list.size()); i++) {
         const SDL_FRect card{pad + (i % cols_) * (cw + gap), head + 6 * s + (i / cols_) * (ch + gap) - scroll_, cw, ch};
         const bool near = card.y < a_.h + ch && card.y + card.h > head - ch;
@@ -195,8 +216,10 @@ void LibraryScreen::library_frame(float dt) {
         if (!near) continue;
         if (card.y > a_.h || card.y + card.h < head) continue;
         near_.push_back(list[size_t(i)]);
+        cards_.push_back({card, e.info->id});
         all &= e.thumb || e.thumb_failed;
         const bool hot = a_.hover(card) && a_.my > head;
+        if (hot) under = e.info->id;
         if (i == sel_ && head_ == Head::None) g.outline(card, 10 * s, 2 * s, theme.ink, theme.raised);
         else if (hot) g.round(card, 10 * s, theme.raised);
         if (hot && a_.clicked) { sel_ = i; opened = e.info->id; }
@@ -225,6 +248,7 @@ void LibraryScreen::library_frame(float dt) {
         g.text(g.fit(sub, 14 * s, cw - 24 * s), card.x + 12 * s, card.y + art_h + 28 * s, 14 * s, e.error.empty() ? theme.soft : theme.alert);
     }
 
+    if (under != hot_) { hot_ = under; if (!hot_.empty() && !by_finger_) by_mouse_ = true; }
     if (all && !ready_) { ready_ = true; a_.mark("every visible picture ready"); }
 
     // header, over the scrolled cards
@@ -282,14 +306,14 @@ void LibraryScreen::second_frame() {
         if (id) { // the picture stays the larger of the two
             SDL_FRect at = room;
             if (tw < th * 1.3f) { // beside a tall one
-                const float w = std::min(room.w * .55f, room.h * tw / th);
+                const float w = std::min(room.w * .53f, room.h * tw / th);
                 at = {room.x + w + 18 * s, room.y, room.w - w - 18 * s, room.h};
                 room.w = w;
             } else {
                 room.h = std::round(room.h * .5f);
                 at = {room.x, room.y + room.h + 12 * s, room.w, at.h - room.h - 12 * s};
             }
-            draw_helper(g, help, at, least, {}, check_);
+            draw_helper(g, help, at, least, {}, check_, false);
             if (check_) check_->picture = {room.x + (room.w - tw * std::min(room.w / tw, room.h / th)) / 2, room.y + (room.h - th * std::min(room.w / tw, room.h / th)) / 2, tw * std::min(room.w / tw, room.h / th), th * std::min(room.w / tw, room.h / th)};
         }
         if (e->thumb) {
@@ -336,7 +360,7 @@ std::string LibraryScreen::helper_test(const std::string& folder) {
     const int was = sel_;
     const SDL_JoystickID id = a_.helper_pad();
     if (!id) return "no controller";
-    int shapes = 0;
+    int shapes = 0, bent = 0;
     for (int i = 0; i < int(list.size()); i++) for (int round = 0; round < 4; round++) {
         sel_ = i;
         const Entry& e = a_.games[list[size_t(i)]];
@@ -349,13 +373,14 @@ std::string LibraryScreen::helper_test(const std::string& folder) {
         second_frame();
         if (!folder.empty() && !round) second_fake_save(folder + "/" + e.info->id + ".png");
         const std::string bad = helper_problems(helper_for(*e.info, a_.controls, SDL_GetGamepadFromID(id), a_.back_key), a_.controls, *e.info, c, {0, 0, float(a_.second.w), float(a_.second.h)}, helper_text(a_.second.dpi));
+        if (!round) { bent += c.bent; if (c.below) out += "\n  " + std::string(e.info->id) + " buttons below the names"; }
         if (!bad.empty()) out += "\n  " + std::string(e.info->id) + (round ? " changed " + std::to_string(round) : "") + bad;
     }
     a_.controls = keep;
     check_ = nullptr;
     sel_ = was;
     a_.second_dirty = true;
-    return std::to_string(list.size()) + " games, " + std::to_string(shapes) + " with pictures" + (out.empty() ? ", helper ok" : out);
+    return std::to_string(list.size()) + " games, " + std::to_string(shapes) + " with pictures, " + std::to_string(bent) + " lines not straight" + (out.empty() ? ", helper ok" : out);
 }
 
 } // namespace ui

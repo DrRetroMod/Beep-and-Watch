@@ -10,27 +10,26 @@ using gw::Action;
 
 // Units with two screens side by side are treated like those with one when there are two displays: their picture runs
 // from one screen to the other, which displays above each other would tear apart.
-int PlayScreen::kind() const {
-    const bool two = game_.info->layout == gw::Layout::Vertical;
-    return a_.dual() ? two : 2 + (game_.info->screen_count > 1);
+App::Layout PlayScreen::usual_layout() const {
+    auto l = a_.usual[kind_now()];
+    if (kind_now() == 0 && game_.info->screen_count > 1) l.around = !l.device; // among the games with one screen, but like the others with two
+    return l;
 }
 
 App::Layout PlayScreen::chosen_layout() const {
     const auto own = a_.layouts.find(layout_key());
-    return own != a_.layouts.end() ? own->second : a_.usual[kind()];
+    return own != a_.layouts.end() ? own->second : usual_layout();
 }
 
-App::Layout PlayScreen::layout() const { return shown_layout(chosen_layout()); }
-
 Screens PlayScreen::screens() {
-    return {kind(), game_.info->screen_count, a_.swapped(kind()), chosen_layout(), [this](const App::Layout& l) {
+    return {kind_now(), game_.info->screen_count, a_.swapped(kind_now()), chosen_layout(), [this](const App::Layout& l) {
         set_layout(l);
-        menu_.note = game_.art.empty() && (l.device || l.around || (kind() == 0 && l.beside == App::Beside::Device)) ? "No artwork of this device" : "";
-    }, kind() != 2 || !touch_needed(false)};
+        menu_.note = game_.art.empty() && (l.device || l.around || (kind_now() == 0 && l.beside == App::Beside::Device)) ? "No artwork of this device" : "";
+    }, kind_now() != 2 || !touch_now(false)};
 }
 
 void PlayScreen::set_layout(const App::Layout& l) {
-    if (l == a_.usual[kind()]) a_.layouts.erase(layout_key()); else a_.layouts[layout_key()] = l;
+    if (l == usual_layout()) a_.layouts.erase(layout_key()); else a_.layouts[layout_key()] = l;
     release_all();
     a_.save_settings();
     changed();
@@ -45,7 +44,7 @@ void PlayScreen::next_layout() {
 
 void PlayScreen::swap_screens() {
     if (!a_.dual()) return;
-    a_.swap[kind() == 1] = !a_.swap[kind() == 1];
+    a_.swap[kind_now() == 1] = !a_.swap[kind_now() == 1];
     release_all();
     a_.save_settings();
     note("Screens swapped");
@@ -57,11 +56,10 @@ void PlayScreen::note(const std::string& text, float seconds) { note_ = text; no
 
 // --- the menu ----------------------------------------------------------------
 
-void PlayScreen::menu_open(bool held) {
+void PlayScreen::menu_open() {
     release_all();
     menu_ = {};
     menu_.open = true;
-    menu_.list.shut = held; // the finger that opened it must not choose anything when it is lifted
     note_time_ = 0;
     changed();
 }
@@ -85,7 +83,7 @@ void PlayScreen::menu_go(Page p, const std::string& row) {
 
 void PlayScreen::menu_back() {
     if (menu_.page == Page::Main) menu_close();
-    else menu_go(Page::Main, menu_.page == Page::Screens ? "Screens" : "Settings");
+    else menu_go(Page::Main, menu_.page == Page::Screens ? "Screen layout" : "Settings");
 }
 
 void PlayScreen::leave() {
@@ -102,6 +100,30 @@ void PlayScreen::to_start() {
     a_.mark("restarting");
 }
 
+// Time and Alarm from the menu. On the unit they do nothing during a round, or end it: that is said, or asked first.
+// The buttons of the unit itself stay as they are.
+void PlayScreen::menu_press(int input) {
+    if (!run_) return;
+    const bool time = game_.info->inputs[input].action == Action::Time;
+    auto what = Press::Free;
+    const auto s = run_->save();
+    if (auto* m = base_->data->trial.get(); m && s.size() > 12 && m->restore({s.begin() + 12, s.end()})) what = try_press(*m, game_.info->inputs[input].action);
+    if (what == Press::EndsRound) {
+        note_time_ = 0;
+        App::Panel p;
+        p.title = time ? "Show the clock?" : "Set the alarm?";
+        p.lines = {"This ends your round."};
+        p.choices = {{time ? "Show clock" : "Set alarm", [this, input] { menu_close(); tap(input); }}, {"Keep playing", [this] { menu_close(); }}};
+        p.sel = 1;
+        a_.open_panel(std::move(p));
+        changed();
+        return;
+    }
+    menu_close();
+    if (what == Press::Nothing) note(time ? "This game shows its clock only between rounds" : "The alarm can only be set between rounds", 3);
+    else tap(input);
+}
+
 void PlayScreen::reset() {
     if (!run_) return;
     run_->reset();
@@ -109,50 +131,52 @@ void PlayScreen::reset() {
     players(0);
     save_state();
     if (menu_.open) menu_close();
-    note("Reset");
+    note("High score erased");
 }
 
-void PlayScreen::ask_reset(int finger) {
+void PlayScreen::ask_reset() {
     if (!run_) return;
     release_all(); // nothing stays pressed behind the question
     note_time_ = 0;
     App::Panel p;
-    p.title = "Reset " + std::string(game_.info->title) + "?";
-    p.lines = {std::string("This ends the game and clears the high score") + (a_.follow_clock() ? " and the alarm." : ", the alarm and the time on the clock.") + " It cannot be undone.",
+    p.title = "Erase the high score?";
+    p.erases = true;
+    p.lines = {std::string(game_.info->title) + " loses its high score" + (a_.follow_clock() ? " and its alarm" : ", its alarm and the time on its clock") + ", and the game ends. This is the ACL button of the unit. It cannot be undone.",
         "To keep them, choose Restart game in the menu instead."};
-    p.choices = {{"Reset", [this] { reset(); }}, {"Cancel", [] {}}};
+    p.choices = {{"Erase", [this] { reset(); }}, {"Cancel", [] {}}};
     p.sel = 1;
-    p.after = a_.presses + (finger == 600); // a finger on the second display is counted a little later
     a_.open_panel(std::move(p));
     changed();
 }
 
 std::vector<Row> PlayScreen::menu_rows() {
     std::vector<Row> r;
-    const auto l = layout();
-    const int k = kind();
+    const auto l = shown_layout(chosen_layout());
+    const int k = kind_now();
     switch (menu_.page) {
     case Page::Main:
         r.push_back({Icon::Resume, "Resume", "", [this](int) { menu_close(); }, Row::Do, "", {}});
         r.push_back({Icon::Restart, "Restart game", "", [this](int) { to_start(); }, Row::Do, "", {}});
-        r.push_back({Icon::Layout, "Screens", game_name(screens(), l), [this](int) { menu_go(Page::Screens); }, Row::Open, "", {}});
+        r.push_back({Icon::Layout, "Screen layout", game_name(screens(), l), [this](int) { menu_go(Page::Screens); }, Row::Open, "", {}});
         r.push_back({Icon::Controls, "Controls", "", [this](int) { edit_.start(game_.info); edit_.try_buttons = [this] { show_buttons(); }; changed(); }, Row::Open, "", {}});
         r.push_back({Icon::Settings, "Settings", "", [this](int) { menu_go(Page::Settings); }, Row::Open, "", {}});
         for (const Action a : {Action::Time, Action::Alarm}) // too rarely needed for buttons of a controller
             for (int i = 0; i < game_.info->input_count; i++) if (game_.info->inputs[i].action == a)
-                r.push_back({a == Action::Time ? Icon::Clock : Icon::Bell, a == Action::Time ? "Time" : "Alarm", "", [this, i](int) { menu_close(); tap(i); }, Row::Do, "", {}});
-        r.push_back({Icon::Reset, "Reset (ACL)", "", [this](int) { ask_reset(); }, Row::Open, "", {}});
-        r.push_back({a_.handed ? Icon::Close : Icon::Games, a_.handed ? "Close game" : "Game list", "", [this](int) { closed = true; left = a_.handed; }, Row::Do, "", {}});
+                r.push_back({a == Action::Time ? Icon::Clock : Icon::Bell, a == Action::Time ? "Show clock" : "Set alarm", "", [this, i](int) { menu_press(i); }, Row::Do, "", {}});
+        r.push_back({Icon::Reset, "Erase high score", "", [this](int) { ask_reset(); }, Row::Open, "", {}});
+        r.push_back({Icon::Exit, "Exit game", "", [this](int) { closed = true; left = a_.handed; }, Row::Do, "", {}});
         break;
     case Page::Screens: {
         screens_rows(a_, r, screens(), [this] { swap_screens(); note_time_ = 0; });
-        if (v_ && !game_.art.empty() && (!unit_below() || unit_)) if (const auto v = views(); !v.ready || v.order.size() > 1 || (v.now < 0 && !v.order.empty()) || menu_.list.on == "Artwork version") // it stays while it is the chosen row: the next press must not land on "Use for all"
+        if (v_ && !game_.art.empty()) if (const auto v = views(); !v.ready || v.order.size() > 1 || (v.now < 0 && !v.order.empty()) || menu_.list.on == "Artwork version") // it stays while it is the chosen row: the next press must not land on "Use for all"
             r.push_back({Icon::Picture, "Artwork version", v.ready ? v.name : "Loading...", [this](int way) { change_view(way); }, Row::Turn, "", {}});
         const std::string which = k % 2 ? "two-screen games" : "one-screen games";
         r.push_back({Icon::Check, "Use for all " + which, "", [=](int) {
-            a_.usual[k] = chosen_layout();
+            const auto now = chosen_layout();
+            a_.usual[k] = now;
             const std::string end = "/" + std::to_string(k);
             for (auto i = a_.layouts.begin(); i != a_.layouts.end();) i = i->first.size() > 2 && i->first.compare(i->first.size() - 2, 2, end) == 0 ? a_.layouts.erase(i) : std::next(i);
+            if (!(chosen_layout() == now)) a_.layouts[layout_key()] = now;
             a_.save_settings();
             menu_.note = "All " + which + " now look like this.";
             changed();
@@ -163,9 +187,8 @@ std::vector<Row> PlayScreen::menu_rows() {
     case Page::Settings: {
         const std::string own = "This game";
         r.push_back({Icon::Import, "Import artwork", "", [this](int) { a_.art_panel(a_.entry(game_.info->id)); changed(); }, Row::Open, own, {}});
-        if (!rom_note_.empty()) r.push_back({Icon::File, rom_note_.substr(0, rom_note_.find(' ')), "Not the usual dump", [this](int) { a_.open_panel({"About this game's files", {rom_note_ + "."}, {{"Close", [] {}}}, 0}); changed(); }, Row::Open, own, {}});
+        if (!rom_note_.empty()) r.push_back({Icon::File, "Game file warning", "Different version", [this](int) { a_.open_panel({"About this game's files", {rom_note_ + "."}, {{"Close", [] {}}}, 0}); changed(); }, Row::Open, own, {}});
         r.push_back(theme_row(a_));
-        r.push_back(unlit_row(a_));
         r.push_back(volume_row(a_));
 #ifdef GW_MOBILE
         r.push_back(touch_row(a_));
@@ -175,7 +198,7 @@ std::vector<Row> PlayScreen::menu_rows() {
 #endif
         if (touch) r.push_back(style_row(a_));
         if (k > 1 || (k == 1 && l.place == App::Place::Split) || unit_below()) r.push_back(hints_row(a_));
-        if (a_.helper_pad()) { r.push_back(helper_row(a_)); r.push_back(helper_shuts_row(a_)); }
+        if (a_.helper_pad()) { r.push_back(helper_row(a_)); if (a_.at_start != App::AtStart::Never) r.push_back(helper_shuts_row(a_)); }
         r.push_back({Icon::Back, "Back", "", [this](int) { menu_back(); }, Row::Do, "", {}});
         break;
     }
@@ -204,14 +227,47 @@ std::string PlayScreen::where() const {
 
 std::string PlayScreen::menu_test() {
     std::string out;
+    a_.cut.clear();
+    const auto show = [&] { const auto draw = [&] { if (edit_.open) edit_.frame(); else menu_frame(); }; if (a_.dual()) a_.draw_second(draw); else draw(); }; // to see whether everything fits
     menu_open();
     for (const Page p : {Page::Main, Page::Screens, Page::Settings}) {
         menu_go(p);
+        for (int i = 0; i < int(menu_rows().size()); i++) { menu_.list.select(menu_rows(), i); menu_.list.reveal = true; show(); }
+        menu_go(p);
         out += (out.empty() ? "" : "; ") + std::string(p == Page::Main ? "menu " : p == Page::Screens ? "screens " : "settings ")
-            + test_rows(menu_.list, [&] { return menu_rows(); }, [&](int way) { SDL_Event e{}; e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = way > 0 ? SDL_SCANCODE_RIGHT : SDL_SCANCODE_LEFT; menu_event(e); });
+            + test_rows(menu_.list, [&] { return menu_rows(); }, [&](int way) { SDL_Event e{}; e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = way > 0 ? SDL_SCANCODE_RIGHT : SDL_SCANCODE_LEFT; menu_event(e); menu_.list.reveal = true; show(); });
     }
     menu_close();
+    edit_.start(game_.info);
+    edit_.try_buttons = [this] { show_buttons(); };
+    show();
+    edit_.leave();
+    for (auto& t : a_.cut) out += "; CUT: " + t;
     return out;
+}
+
+std::string PlayScreen::page() const { return "game" + (start_.open ? std::string(start_.show ? " buttons" : " start") : "") + (menu_.open ? " menu" + std::to_string(int(menu_.page)) : "") + (edit_.open ? " controls" : ""); }
+
+bool PlayScreen::menu_key(const SDL_Event& e) {
+    if (e.type == SDL_EVENT_KEY_DOWN) return !e.key.repeat && (e.key.scancode == SDL_SCANCODE_ESCAPE || e.key.scancode == SDL_SCANCODE_AC_BACK || a_.controls.bound(*game_.info, kKeys, kSlotMenu, e.key.scancode));
+    return e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && a_.controls.bound(*game_.info, kPad, kSlotMenu, e.gbutton.button);
+}
+
+bool PlayScreen::panel_key(const SDL_Event& e) {
+    bool hit = menu_key(e);
+    if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) for (const bool positive : {false, true}) { // a trigger
+        const auto key = std::make_pair(e.gaxis.which, axis_source(e.gaxis.axis, positive));
+        const bool was = axes_.count(key) > 0, on = (positive ? e.gaxis.value : -int(e.gaxis.value)) > (was ? kLetGo : kPress);
+        if (on == was || !a_.controls.bound(*game_.info, kPad, kSlotMenu, key.second)) continue;
+        if (on) axes_.insert(key); else axes_.erase(key);
+        hit |= on;
+    }
+    if (!hit) return false;
+    const auto no = a_.panel->choices.back().second;
+    a_.panel.reset();
+    no();
+    leave();
+    return true;
 }
 
 bool PlayScreen::menu_event(const SDL_Event& e) {
@@ -220,6 +276,7 @@ bool PlayScreen::menu_event(const SDL_Event& e) {
         const auto rows = menu_rows();
         if (const auto k = rows[size_t(chosen())].kind; k == Row::Turn || k == Row::Steps) menu_act(menu_.list.sel, way);
     };
+    if (menu_key(e)) { if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) a_.last_pad = e.gbutton.which; menu_close(); return true; }
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN:
         switch (e.key.scancode) {
@@ -228,8 +285,8 @@ bool PlayScreen::menu_event(const SDL_Event& e) {
         case SDL_SCANCODE_LEFT: sideways(-1); break;
         case SDL_SCANCODE_RIGHT: sideways(1); break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: if (!e.key.repeat) menu_act(chosen(), 1); break;
-        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: if (!e.key.repeat) menu_back(); break;
-        default: if (!e.key.repeat && a_.controls.bound(*game_.info, kKeys, kSlotMenu, e.key.scancode)) menu_close();
+        case SDL_SCANCODE_BACKSPACE: if (!e.key.repeat) menu_back(); break;
+        default: break;
         }
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -241,7 +298,7 @@ bool PlayScreen::menu_event(const SDL_Event& e) {
         case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: sideways(1); break;
         case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: menu_act(chosen(), 1); break;
         case SDL_GAMEPAD_BUTTON_EAST: menu_back(); break;
-        default: if (a_.controls.bound(*game_.info, kPad, kSlotMenu, e.gbutton.button)) menu_close();
+        default: break;
         }
         return true;
     case SDL_EVENT_MOUSE_WHEEL: menu_.list.scroll -= e.wheel.y * 30 * a_.s; changed(); return true;
@@ -251,7 +308,7 @@ bool PlayScreen::menu_event(const SDL_Event& e) {
 }
 
 void PlayScreen::menu_frame() {
-    const std::string title = menu_.page == Page::Main ? "Paused" : menu_.page == Page::Screens ? "Screens" : "Settings";
+    const std::string title = menu_.page == Page::Main ? "Paused" : menu_.page == Page::Screens ? "Screen layout" : "Settings";
     int way = 1;
     menu_.list.drawing = nullptr;
     menu_.list.aside = menu_.page == Page::Screens && !a_.dual();
@@ -279,7 +336,16 @@ void PlayScreen::menu_button(float alpha) {
 
 // --- the names of the buttons ------------------------------------------------
 
-bool PlayScreen::guide_shown() const { return (kind() != 0 || unit_below()) && !controller_display() && a_.guide[a_.dual()]; }
+bool PlayScreen::guide_shown() const {
+    if (kind() == 1 && layout().place == App::Place::Split && !layout().device) { // with a controller the lower half is as on the unit
+#ifdef GW_MOBILE
+        return false;
+#else
+        if (shown_.pad) return false;
+#endif
+    }
+    return (kind() != 0 || unit_below()) && !controller_display() && shown_.names;
+}
 
 std::vector<PlayScreen::Hint> PlayScreen::hints() const {
     const auto& g = *game_.info;
@@ -331,7 +397,7 @@ std::vector<PlayScreen::Hint> PlayScreen::hints() const {
 
 float PlayScreen::names_dpi() const {
     if (a_.second.w <= 0) return 0;
-    return !a_.dual() || a_.swapped(kind()) ? a_.second.main_dpi : a_.second.dpi;
+    return kind() >= 2 || swapped() ? a_.second.main_dpi : a_.second.dpi;
 }
 
 // As few rows as possible, and those about equally long.

@@ -1,4 +1,4 @@
-// The page "Screens": everything about where the picture goes, for one game and, in the library, for all of a kind.
+// The page "Screen layout": everything about where the picture goes, for one game and, in the library, for all of a kind.
 #include "app.h"
 #include <algorithm>
 #include <cmath>
@@ -16,17 +16,18 @@ static bool folds(const Screens& p) { return p.kind == 1; }
 std::vector<App::Layout> game_layouts(const Screens& p) {
     std::vector<App::Layout> r;
     const auto add = [&](bool device, bool around, P place) { auto l = p.now; l.device = device; l.around = around; l.place = place; r.push_back(l); };
-    if (folds(p)) { for (P x : {P::Stacked, P::Side, P::Split}) add(false, p.now.around, x); add(true, p.now.around, P::Split); return r; }
-    if (p.lcds > 1 || !p.framed) { add(false, p.now.around, P::Split); add(true, p.now.around, P::Split); return r; } // nothing to lay a unit around two by
+    if (folds(p)) { for (P x : {P::Stacked, P::Side, P::Split}) for (bool around : {false, true}) add(false, around, x); add(true, p.now.around, P::Split); return r; }
+    if (!p.framed) { add(false, p.now.around, P::Split); add(true, p.now.around, P::Split); return r; } // between buttons to touch
     add(false, false, P::Split); add(false, true, P::Split); add(true, false, P::Split);
     return r;
 }
 
 std::string game_name(const Screens& p, const App::Layout& l) {
     if (l.device) return "Whole device";
-    if (!folds(p)) return l.around && p.lcds == 1 && p.framed ? "Full screen with device" : "Full screen";
-    if (l.place == P::Split) return "Split at the hinge";
-    return std::string(l.place == P::Side ? "Side by side " : "Both ") + (p.swapped ? "at the bottom" : "on top");
+    if (!folds(p)) return l.around && p.framed ? "Full screen with device" : "Full screen";
+    const std::string with = l.around ? ", with device" : "";
+    if (l.place == P::Split) return "One on each screen" + with;
+    return std::string(l.place == P::Side ? "Side by side " : "Both ") + (p.swapped ? "at the bottom" : "on top") + with;
 }
 
 static const char* beside_name(B b) { return b == B::Buttons ? "Touch buttons" : b == B::Device ? "Whole device" : "Nothing"; }
@@ -47,7 +48,7 @@ void next_game_layout(Screens& p, int way) {
 void screens_rows(App& a, std::vector<Row>& r, const Screens& p, const std::function<void()>& swap) {
     const auto l = shown_layout(p.now);
     const Icon upper = Icon::Upper, lower = Icon::Lower;
-    const Row game{p.kind >= 2 ? Icon::OneScreen : folds(p) ? Icon::TwoScreens : p.swapped ? lower : upper, p.kind >= 2 ? "Screen" : folds(p) ? "Game" : p.swapped ? "Bottom screen" : "Top screen", game_name(p, l), [p](int way) { auto q = p; next_game_layout(q, way); p.set(q.now); }, Row::Turn, "", {}};
+    const Row game{p.kind >= 2 ? Icon::OneScreen : folds(p) ? Icon::TwoScreens : p.swapped ? lower : upper, p.kind >= 2 ? "Screen" : folds(p) ? "Game screens" : p.swapped ? "Bottom screen" : "Top screen", game_name(p, l), [p](int way) { auto q = p; next_game_layout(q, way); p.set(q.now); }, Row::Turn, "", {}};
     if (p.kind == 0) { // called by where they really are
         const Row other{p.swapped ? upper : lower, p.swapped ? "Top screen" : "Bottom screen", beside_name(l.beside), [p, l](int way) {
             std::vector<B> to{B::Buttons, B::Device, B::Nothing};
@@ -60,10 +61,11 @@ void screens_rows(App& a, std::vector<Row>& r, const Screens& p, const std::func
         if (p.swapped) { r.push_back(other); r.push_back(game); } else { r.push_back(game); r.push_back(other); }
     } else r.push_back(game);
     if (folds(p) && l.place == P::Split) {
-        r.push_back({Icon::Match, "Size", l.fill ? "As large as possible" : "Same size", [p](int) { auto next = p.now; next.fill = !next.fill; p.set(next); }, Row::Turn, "", {}});
-        if (!l.fill) r.push_back({Icon::Match, "Size of the lower half", std::to_string(int(std::lround(a.match * 100))) + "%", [&a](int way) { a.match = std::clamp(std::round(a.match * 100 + way) / 100, .7f, 1.4f); a.second_dirty = true; a.redraw(); }, Row::Steps, "", {}});
+        r.push_back({Icon::Match, "Game size", l.fill ? "As large as possible" : "Same on both screens", [p](int) { auto next = p.now; next.fill = !next.fill; p.set(next); }, Row::Turn, "", {}});
+        if (!l.fill) r.push_back({Icon::Match, "Bottom screen size", std::to_string(int(std::lround(a.match * 100))) + "%", [&a](int way) { a.match = std::clamp(std::round(a.match * 100 + way) / 100, .7f, 1.4f); a.second_dirty = true; a.redraw(); }, Row::Steps, "", {}});
     }
-    r.push_back({Icon::Around, "Background", a.black ? "Black" : "Match theme", [&a](int) { a.black = !a.black; a.second_dirty = true; a.redraw(); }, Row::Turn, "", {}});
+    r.push_back({Icon::Around, "Background colour", a.black ? "Black" : "Same as menus", [&a](int) { a.black = !a.black; a.second_dirty = true; a.redraw(); }, Row::Turn, "", {}});
+    r.push_back(unlit_row(a));
     if (a.dual()) r.push_back({Icon::Swap, "Swap screens", p.swapped ? "On" : "Off", [swap](int) { swap(); }, Row::Turn, "", {}});
     if (a.second.w > 0) { auto both = displays_row(a); both.group.clear(); r.push_back(both); }
 }
@@ -113,7 +115,12 @@ void screens_drawing(App& a, const Screens& p, SDL_FRect area) {
         for (int i : {0, 1}) {
             const float width = l.fill ? std::min(d[i].w, d[i].h * shape * (i ? .8f : 1)) : same, height = width / shape;
             const SDL_FRect b{d[i].x + (d[i].w - width) / 2, i ? d[i].y : d[i].y + d[i].h - height, width, height};
-            if (!l.device) { screen({b.x + t, b.y + (i ? 0 : t), b.w - 2 * t, b.h - t}); continue; }
+            if (!l.device) {
+                if (l.around) { // the upper half of the unit as far as it goes, and the lower display in the same colour
+                    const float x = std::max(d[i].x, b.x - b.w * .3f), y = i ? d[i].y : std::max(d[i].y, b.y - b.h * .35f);
+                    g.fill(i ? d[i] : SDL_FRect{x, y, std::min(d[i].w, b.w * 1.6f), d[i].y + d[i].h - y}, body);
+                }
+                screen({b.x + t, b.y + (i ? 0 : t), b.w - 2 * t, b.h - t}); continue; }
             g.fill(b, body);
             const auto in = fit(b, 1.5f, .74f);
             screen(in);
@@ -125,6 +132,7 @@ void screens_drawing(App& a, const Screens& p, SDL_FRect area) {
     const auto& game = d[on];
     if (l.device) unit(game, .94f);
     else if (both > 1) {
+        if (l.around && p.framed) g.fill(game, body);
         const bool across = !stacked || (folds(p) && l.place == P::Side);
         for (int i = 0; i < 2; i++) screen(across ? fit({game.x + i * game.w / 2, game.y, game.w / 2, game.h}, 1.5f, .94f) : fit({game.x, game.y + i * game.h / 2, game.w, game.h / 2}, 1.5f, .92f));
     } else {
