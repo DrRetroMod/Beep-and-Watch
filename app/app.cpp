@@ -58,19 +58,17 @@ void Worker::loop() {
 // --- settings ----------------------------------------------------------------
 
 void App::load_settings() {
-    guide[1] = true;
-#ifdef GW_MOBILE
-    guide[0] = false;
-#else
-    guide[0] = true;
-#endif
+    guide[0] = guide[1] = false;
     // The standard: the LCD as large as it can be with the unit around it, on two displays; the whole unit on one
     usual[0] = {false, false, Beside::Buttons, Place::Split, true};
-    usual[1] = {false, false, Beside::Buttons, Place::Best, true};
+    usual[1] = {false, false, Beside::Buttons, Place::Split, true};
+    usual[3].place = Place::Stacked;
     bool device_around = false; // up to 0.0.5: one setting for all, and only with black
-    bool lcds = false, large = false, layouts_known = false;
+    bool lcds = false, large = false, layouts_known = false, one_screen = false;
     int layouts_since = 0;
     std::ifstream f(fs::u8path(pref + "settings.txt"));
+    std::error_code none;
+    if (!f.is_open() && !fs::exists(fs::u8path(pref + "library.txt"), none)) tour = Tour::Art; // a new installation
     for (std::string line; std::getline(f, line);) {
         const auto sp = line.find(' ');
         if (sp == std::string::npos) continue;
@@ -80,10 +78,11 @@ void App::load_settings() {
         else if (k == "ghost") ghost = std::clamp(float(std::atof(v.c_str())), 0.f, .3f);
         else if (k == "theme" && !mode_fixed) mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System;
         else if (k == "keys") show_keys = v == "1";
-        else if (k == "touch") touch_look = v == "panels" ? TouchLook::Panels : v == "plain" ? TouchLook::Plain : TouchLook::Unit; // "large", up to 0.0.3, is now this one
+        else if (k == "splitkeys") split_keys = v == "1";
+        else if (k == "touch") touch_look = v == "plain" ? TouchLook::Plain : TouchLook::Unit; // "large", up to 0.0.3, and "panels", up to 0.0.8, are now this one
         else if (k == "swap") { int one = 0, two = -1; std::sscanf(v.c_str(), "%d %d", &one, &two); swap[0] = one != 0; swap[1] = swap[0]; (void)two; } // up to 0.0.7 the games with two screens had their own
         else if (k == "closeup") large = v == "1"; // up to 0.0.1
-        else if (k == "onescreen") one_screen = v == "1";
+        else if (k == "onescreen") one_screen = v == "1"; // up to 0.0.8: "Use both screens" off
         else if (k == "starts") starts = std::atoi(v.c_str());
         else if (k == "screenonly") lcds = v == "1"; // up to 0.0.1
         else if (k == "guide") { int one = guide[0], two = guide[1]; std::sscanf(v.c_str(), "%d %d", &one, &two); guide[0] = one != 0; guide[1] = two != 0; }
@@ -100,24 +99,25 @@ void App::load_settings() {
         else if (k == "layouts") layouts_since = std::atoi(v.c_str());
         else if (k == "layout") {
             char id[64];
-            int kind = 0, device = 0, fill = 0, beside = 0, place = int(Place::Split), around = 0;
-            if (std::sscanf(v.c_str(), "%63[^/]/%d %d %d %d %d %d", id, &kind, &device, &fill, &beside, &place, &around) < 5 || kind < 0 || kind > 3 || beside < 0 || beside > 3 || (beside == 3 && device && layouts_since < 5)) continue;
+            int kind = 0, device = 0, fill = 0, beside = 0, place = int(Place::Split), around = 0, size = 0;
+            if (std::sscanf(v.c_str(), "%63[^/]/%d %d %d %d %d %d %d", id, &kind, &device, &fill, &beside, &place, &around, &size) < 5 || kind < 0 || kind > 3 || beside < 0 || beside > 4 || (beside == 3 && device && layouts_since < 5)) continue;
             if (beside == 0) beside = int(Beside::Buttons); // up to 0.0.3: a display full of button names
-            if (kind != 1 || (device && layouts_since < 7) || (fill && layouts_since < 5) || place < 0 || place > 3) place = int(Place::Split);
-            const Layout l{device != 0, fill != 0, Beside(beside), Place(place) == Place::Best && (layouts_since < 7 || std::string(id) != "*") ? Place::Stacked : Place(place), around != 0};
+            if (kind == 3 && layouts_since >= 8) place = place == int(Place::Side) ? place : int(Place::Stacked); // held sideways
+            else if (kind == 3) place = int(Place::Stacked);
+            else if (kind != 1 || (device && layouts_since < 7) || (fill && layouts_since < 5) || place < 0 || place > 3) place = int(Place::Split);
+            const Layout l{device != 0, fill != 0, Beside(beside), Place(place) == Place::Best ? layouts_since == 7 && std::string(id) == "*" ? Place::Split : Place::Stacked : Place(place), around != 0, kind == 2 && size > 0 && size < 3 ? size : 0};
             if (std::string(id) == "*") usual[kind] = l; else layouts[id + ("/" + std::to_string(kind))] = l;
             layouts_known = true;
         }
         else if (k == "players") { char id[64]; int n = 0; if (std::sscanf(v.c_str(), "%63s %d", id, &n) == 2 && (n == 1 || n == 2)) players[id] = n; }
+        else if (k == "tour") tour = Tour(std::clamp(std::atoi(v.c_str()), 0, int(Tour::Menu)));
+        else if (k == "own_labels") own_labels.insert(v);
         else if (k == "last") last_game = v;
         else if (k == "view") { const auto p = v.find(' '); if (p != std::string::npos) views[v.substr(0, p)] = v.substr(p + 1); }
     }
     if (!layouts_known) { // what was chosen in 0.0.1
         if (lcds) { for (int i : {2, 3}) usual[i].device = false; usual[1].place = Place::Split; }
         if (large) usual[1].fill = true, usual[1].place = Place::Split;
-#ifndef GW_MOBILE
-        guide[0] = show_keys;
-#endif
     } else if (layouts_since < 4 && usual[1] == Layout{true, false, Beside::Buttons, Place::Split}) usual[1].place = Place::Stacked, usual[1].device = false; // the standard until 0.0.3 was written down too
     if (layouts_known && layouts_since < 6) { // the device around both screens of two is new, and the standard
         for (int i : {1, 3}) usual[i].around = !usual[i].device;
@@ -130,52 +130,71 @@ void App::load_settings() {
     }
     if (layouts_known && layouts_since < 7) { // games with two screens had choices of their own for all this
         const Layout one{false, false, Beside::Buttons, Place::Split}, two{false, false, Beside::Buttons, Place::Stacked, true}; // the standards then
-        if (usual[1] == two) usual[1].place = Place::Best;
+        if (usual[1] == two) usual[1].place = Place::Split;
         if (usual[0] == one) usual[0].around = true;
         set_usual(0, usual[0]);
         set_usual(2, usual[2]);
     }
+    if (layouts_since < 8) guide[0] = guide[1] = false; // on until 0.0.8; the guide before a game says it better
+    if (one_screen) { // now a choice of each game: "Other apps"
+        for (int i : {0, 1}) usual[i].beside = Beside::Apps;
+        for (auto& [who, l] : layouts) if (who.back() < '2') l.beside = Beside::Apps;
+    }
 }
 
-void App::set_usual(int kind, const Layout& l) {
-    const bool open = usual[kind].place == Place::Best && l.place == best_place(); // still not chosen
-    usual[kind] = l;
-    if (open) usual[kind].place = Place::Best;
-    auto& other = usual[kind ^ 1];
-    other.device = l.device;
-    other.around = l.around;
-    other.beside = l.beside;
+App::Below App::below(int kind, const Layout& l) {
+    if (l.beside == Beside::Apps) return Below::Apps;
+    if (kind == 1 && l.place == Place::Split) return Below::Lower;
+    if (l.beside == Beside::Device && !l.device) return Below::Device;
+    return l.beside == Beside::Black ? Below::Black : Below::Buttons;
 }
 
-App::Place App::best_place() const {
-    if (held_place != Place::Best) return held_place;
-    if (has_pad()) return Place::Split;
-#ifdef GW_MOBILE
-    return SDL_HasKeyboard() ? Place::Split : Place::Stacked;
-#else
-    return as_touch ? Place::Stacked : Place::Split;
-#endif
-}
-
-App::Layout App::usual_for(int kind) const {
-    auto l = usual[kind];
-    if (l.place == Place::Best) l.place = best_place();
+App::Layout App::with_below(int kind, Layout l, Below b) {
+    if (b == Below::Lower) l.place = Place::Split;
+    else if (b != Below::Apps && kind == 1 && l.place == Place::Split) l.place = Place::Stacked;
+    l.beside = b == Below::Device ? Beside::Device : b == Below::Black ? Beside::Black : b == Below::Apps ? Beside::Apps : Beside::Buttons;
     return l;
 }
 
+// Lets go of the second display, or takes it back.
+void App::leave_second(bool on) {
+    if (on == let_go) return;
+    let_go = on;
+    second_dirty = true;
+    second_events.clear();
+    if (!on && page_in >= kPageIn) page_in = 0;
+#ifdef __ANDROID__
+    android_second(!on);
+#endif
+    redraw();
+}
+
+void App::set_usual(int kind, const Layout& l) {
+    usual[kind] = l;
+    auto& other = usual[kind ^ 1];
+    other.device = l.device;
+    other.around = l.around;
+    if (kind > 1) return;
+    const auto now = below(kind, l), was = below(kind ^ 1, other);
+    if (now == Below::Lower) { if (was == Below::Apps) other.beside = Beside::Buttons; } // the others have no lower screen to show
+    else if (now == Below::Apps) other.beside = Beside::Apps;
+    else if (was == Below::Apps && kind == 0) other = with_below(1, other, Below::Lower);
+    else other.beside = l.beside;
+}
+
 int App::own_layouts() const {
-    int n = 0;
-    for (auto& [who, l] : layouts) n += (who.back() < '2') == dual();
-    return n;
+    std::set<std::string> games;
+    for (auto& [who, l] : layouts) if ((who.back() < '2') == dual() || (who.back() < '2' && two())) games.insert(who.substr(0, who.size() - 2));
+    return int(games.size());
 }
 
 void App::save_settings() {
     std::ofstream f(fs::u8path(pref + "settings.txt"));
     for (auto& d : folders) f << "folder " << d << "\n";
-    f << "volume " << volume << "\nghost " << ghost << "\nkeys " << (show_keys ? 1 : 0) << "\nswap " << int(swap[0]) << ' ' << int(swap[1]) << "\nonescreen " << (one_screen ? 1 : 0) << "\nstarts " << starts << "\nlast " << last_game << "\n";
+    f << "volume " << volume << "\nghost " << ghost << "\nkeys " << (show_keys ? 1 : 0) << "\nsplitkeys " << (split_keys ? 1 : 0) << "\nswap " << int(swap[0]) << ' ' << int(swap[1]) << "\nstarts " << starts << "\nlast " << last_game << "\n";
     if (!mode_fixed) f << "theme " << (mode == Mode::Light ? "light" : mode == Mode::Dark ? "dark" : "system") << "\n";
     f << "guide " << int(guide[0]) << ' ' << int(guide[1]) << "\nblack " << int(black) << "\nmatch " << match << "\n";
-    f << "touch " << (touch_look == TouchLook::Panels ? "panels" : touch_look == TouchLook::Plain ? "plain" : "controller") << "\n";
+    f << "touch " << (touch_look == TouchLook::Plain ? "plain" : "controller") << "\n";
     f << "updates " << int(update_auto) << ' ' << update_last << "\n";
     if (!update_skip.empty()) f << "skipupdate " << update_skip << "\n";
     f << "setclocks " << int(set_clocks) << "\n";
@@ -183,11 +202,13 @@ void App::save_settings() {
     f << "buttons_at_start " << int(at_start) << ' ' << start_shuts << "\n";
     for (auto& n : start_shown) f << "buttons_shown " << n << "\n";
     for (auto& [id, l] : all_letters()) f << "letters " << id << ' ' << l << "\n";
-    const auto put = [&](const std::string& who, const Layout& l) { f << "layout " << who << ' ' << int(l.device) << ' ' << int(l.fill) << ' ' << int(l.beside) << ' ' << int(l.place) << ' ' << int(l.around) << "\n"; };
-    f << "layouts 7\n";
+    const auto put = [&](const std::string& who, const Layout& l) { f << "layout " << who << ' ' << int(l.device) << ' ' << int(l.fill) << ' ' << int(l.beside) << ' ' << int(l.place) << ' ' << int(l.around); if (l.size) f << ' ' << l.size; f << "\n"; };
+    f << "layouts 8\n";
     for (int i = 0; i < 4; i++) put("*/" + std::to_string(i), usual[i]);
     for (auto& [who, l] : layouts) put(who, l);
     for (auto& [g, n] : players) f << "players " << g << ' ' << n << "\n";
+    if (tour != Tour::None) f << "tour " << int(tour) << "\n";
+    for (auto& g : own_labels) f << "own_labels " << g << "\n";
     for (auto& [g, v] : views) f << "view " << g << ' ' << v << "\n";
 }
 
@@ -667,7 +688,9 @@ std::string file_stamp(const std::string& path) {
 namespace {
 constexpr const char* kThumbs = "1"; // another number: all are made again
 
-std::string thumb_stamp(const std::string& rom, const std::string& art) { return std::string(kThumbs) + "|" + file_stamp(rom) + "|" + file_stamp(art); }
+std::string thumb_stamp(const std::string& rom, const std::string& art, const char* labels) { return std::string(kThumbs) + labels + "|" + file_stamp(rom) + "|" + file_stamp(art); }
+// What its labels are in: those made before there was a choice are made again
+const char* labels_in(const App& a, const gw::GameInfo& g) { return !has_own_labels(g) ? "" : a.own_labels.count(g.id) ? "own" : "English"; }
 
 bool same_stamp(const std::string& a, const std::string& b) {
     std::istringstream x(a), y(b);
@@ -773,10 +796,10 @@ void App::thumbs_tick(const std::vector<int>& near) {
         auto& e = games[size_t(i)];
         if (e.thumb_checked || !e.thumb_known) continue;
         e.thumb_checked = true;
-        worker->post([this, id = std::string(e.info->id), rom = e.rom, art = e.art, note = thumb_note(*e.info)] {
+        worker->post([this, id = std::string(e.info->id), rom = e.rom, art = e.art, note = thumb_note(*e.info), in = labels_in(*this, *e.info)] {
             std::string was;
             std::getline(std::ifstream(fs::u8path(note)), was);
-            if (!same_stamp(was, thumb_stamp(rom, art))) finish([this, id, rom, art] { if (auto* e = entry(id); e && e->rom == rom && e->art == art) e->thumb_stale = true; });
+            if (!same_stamp(was, thumb_stamp(rom, art, in))) finish([this, id, rom, art] { if (auto* e = entry(id); e && e->rom == rom && e->art == art) e->thumb_stale = true; });
         });
     }
     // Missing ones first, then those that are out of date, which stay in place meanwhile
@@ -788,9 +811,9 @@ void App::thumbs_tick(const std::vector<int>& near) {
         e.thumb_wanted = true;
         e.thumb_stale = false;
         thumbs_making_++;
-        worker->post([this, id = std::string(e.info->id), info = e.info, rom = e.rom, art = e.art, file = thumb_path(*e.info), note = thumb_note(*e.info)] {
-            const std::string stamp = thumb_stamp(rom, art);
-            std::shared_ptr<GameData> d = load_game(*info, rom, art, "", 1400, false, true);
+        worker->post([this, id = std::string(e.info->id), info = e.info, rom = e.rom, art = e.art, file = thumb_path(*e.info), note = thumb_note(*e.info), in = labels_in(*this, *e.info), own = own_labels.count(e.info->id) > 0] {
+            const std::string stamp = thumb_stamp(rom, art, in);
+            std::shared_ptr<GameData> d = load_game(*info, rom, art, "", 1400, false, true, own);
             if (d->error.empty()) { // play a few seconds so the picture shows a game in progress
                 auto& m = *d->machine;
                 m.run(32768 * 3);
@@ -836,6 +859,13 @@ void App::apply_mode() {
     second_dirty = true;
 }
 
+// The system shows its start picture before the app runs: in the colours chosen here.
+void App::system_mode() {
+#ifdef __ANDROID__
+    android_mode(mode == Mode::Light ? "light" : mode == Mode::Dark ? "dark" : "system");
+#endif
+}
+
 void App::next_mode(int way) {
     constexpr Mode all[] = {Mode::Light, Mode::Dark, Mode::System};
     const int now = mode == Mode::Light ? 0 : mode == Mode::Dark ? 1 : 2;
@@ -843,6 +873,7 @@ void App::next_mode(int way) {
     mode = all[(now + 3 + way) % 3];
     apply_mode();
     save_settings();
+    system_mode();
 }
 
 void App::toggle_mode() {
@@ -850,6 +881,7 @@ void App::toggle_mode() {
     mode = dark() ? Mode::Light : Mode::Dark;
     apply_mode();
     save_settings();
+    system_mode();
 }
 
 // Shows what a press brings: the moon while it is light.
@@ -1030,6 +1062,14 @@ SDL_JoystickID App::helper_pad() const {
 #endif
 }
 
+bool App::fingers() const {
+#ifdef GW_IOS
+    return !last_pad; // it may report a controller that nobody holds
+#else
+    return handheld() && !has_pad();
+#endif
+}
+
 bool App::has_pad() const {
     if (last_pad) return true;
     int n = 0;
@@ -1047,16 +1087,7 @@ void App::poll_second() {
     second_events = second_touches();
     for (auto& t : second_events) { t.page = arrives(1, 600 + t.id, t.phase, t.x, t.y); if ((t.phase == 2 && t.x < 0 && t.y < 0) || page_in < kPageIn) t.page = -1; } // cancelled, or nothing to be seen there yet
     if (!second_events.empty()) second_dirty = true;
-    if (second.w > 0 && one_screen) { // plain, once
-        second_events.clear();
-        const uint32_t look = 0;
-        if (blank_ != std::make_pair(second.generation, look)) {
-            std::vector<uint8_t> px(size_t(second.w) * second.h * 4, 255);
-            for (size_t i = 0; i < px.size(); i += 4) px[i] = px[i + 1] = px[i + 2] = 0;
-            second_present(px.data(), second.w, second.h, second.w * 4);
-            blank_ = {second.generation, look};
-        }
-    } else blank_ = {-1, 0};
+    if (let_go) second_events.clear();
 }
 
 void App::draw_second(const std::function<void()>& draw) {

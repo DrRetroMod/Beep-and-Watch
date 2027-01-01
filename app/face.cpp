@@ -183,6 +183,8 @@ bool Face::load(SDL_Renderer* r, GameView& v) {
     groups_.clear();
     columns_.clear();
     rows_.clear();
+    stacks_.clear();
+    trios_.clear();
     known_.clear();
     const gw::RectF* unit = v.unit_box();
     if (!unit) return false;
@@ -259,8 +261,12 @@ bool Face::load(SDL_Renderer* r, GameView& v) {
                     std::vector<int> cuts{0};
                     bool column = ys.size() > 1;
                     const auto empty = [&](int y) { for (int x = 0; x < w; x++) if (m[size_t(y) * w + x] > .3f) return false; return true; };
+                    // How far the buttons reach from their middle: the shine on one of them can look like the surface around it
+                    float reach = 0;
+                    if (column) for (const float y : ys) { int b = int(y); while (b + 1 < h && !empty(b)) b++; reach = std::max(reach, float(b) - y); }
+                    if (column) for (size_t i = 1; i < ys.size(); i++) reach = std::min(reach, (ys[i] - ys[i - 1]) * .4f);
                     for (size_t i = 1; i < ys.size() && column; i++) {
-                        int y = int(ys[i]);
+                        int y = int(ys[i] - reach * .9f);
                         const int stop = int(ys[i - 1]);
                         while (y > stop && !empty(y)) y--;
                         column = y > stop + 2 && ys[i] - ys[i - 1] > h * .1f;
@@ -278,7 +284,7 @@ bool Face::load(SDL_Renderer* r, GameView& v) {
                             if (!trim(cuts[i], cuts[i + 1], b.seen)) { rows_.erase(part); break; }
                             b.cut.y = a.cut.y + cuts[i] / float(h) * a.cut.h;
                             b.cut.h = (cuts[i + 1] - cuts[i]) / float(h) * a.cut.h;
-                            look_below(b, cuts[i], cuts[i + 1], ys[i]);
+                            look_below(b, cuts[i], cuts[i + 1], ys[i] + reach * .8f);
                             b.right = x - b.seen.x;
                             b.down = -b.seen.y;
                             x += b.seen.w + unit->w * (part == int(Part::Small) ? .011f : .012f);
@@ -304,6 +310,8 @@ bool Face::load(SDL_Renderer* r, GameView& v) {
     if (second_ & fLine) if (const auto px = v.read(r, {unit->x + unit->w * .8005f, unit->y + unit->h * .5860f, unit->w * .003f, unit->h * .0012f}, 4, 4); !px.empty()) for (size_t c = 0; c < 3; c++) line_[c] = px[c];
     for (const int part : {int(Part::Small), int(Part::Tiny)}) if (const auto g = rows_.find(part); g != rows_.end()) part_names(g->second);
     columns_ = groups_;
+    if (info.screen_count == 1 && !rounds_game(info) && !restack(r, v, unit->w)) return false;
+    unit_width_ = unit->w;
     family_ = -1;
     for (size_t i = 0; i < kFamilies.size(); i++) if (std::fabs(ratio / kFamilies[i].shape - 1) < .03f && *kFamilies[i].games && named(kFamilies[i].games, info.id)) family_ = int(i);
     if (family_ >= 0) {
@@ -312,6 +320,93 @@ bool Face::load(SDL_Renderer* r, GameView& v) {
         if (!align(v, unit->w)) { family_ = -1; columns_ = columns; rows_ = rows; }
     }
     return !groups_.empty();
+}
+
+// Game A, Game B and Time of a unit that has them in a row, one by one.
+bool Face::restack(SDL_Renderer* r, GameView& v, float width) {
+    const auto i = columns_.find(int(Part::Small));
+    if (i == columns_.end() || rows_.count(int(Part::Small)) || second_ & fUnder) return true; // those have a plate around all
+    const Group& from = i->second;
+    struct One { float x, y; bool tiny; std::vector<Atom> atoms; };
+    std::vector<One> all;
+    for (auto& h : v.places()) if (const auto* a = owner(from, h.box)) { const auto b = moved(*a, {h.box.x, h.box.y, h.box.w, h.box.h}); all.push_back({b.x + b.w / 2, b.y + b.h / 2, v.data->info->inputs[h.input].action >= gw::Action::Alarm, {}}); }
+    std::sort(all.begin(), all.end(), [](const One& a, const One& b) { return a.x < b.x; });
+    if (all.size() < 3 || all.back().x - all[0].x < std::fabs(all.back().y - all[0].y)) return true;
+    for (auto& a : from.atoms) {
+        const auto box = moved(a, a.cut);
+        std::vector<size_t> on;
+        for (size_t n = 0; n < all.size(); n++) if (all[n].x > box.x && all[n].x < box.x + box.w) on.push_back(n);
+        if (on.size() < 2) { // it belongs to the nearest one
+            size_t best = 0;
+            for (size_t n = 1; n < all.size(); n++) if (std::fabs(all[n].x - box.x - box.w / 2) < std::fabs(all[best].x - box.x - box.w / 2)) best = n;
+            all[best].atoms.push_back(a);
+            continue;
+        }
+        for (size_t n = 0; n < on.size(); n++) {
+            const float x0 = n ? (all[on[n - 1]].x + all[on[n]].x) / 2 : box.x, x1 = n + 1 < on.size() ? (all[on[n]].x + all[on[n + 1]].x) / 2 : box.x + box.w;
+            Atom b = a;
+            b.cut.x = a.cut.x + (x0 - box.x) / a.zoom;
+            b.cut.w = (x1 - x0) / a.zoom;
+            const float k = 420 / std::max(b.cut.w, b.cut.h);
+            const int w = std::max(8, int(b.cut.w * k)), h = std::max(8, int(b.cut.h * k));
+            const auto px = pull(r, v, b, w, h);
+            if (px.empty()) return false;
+            const auto m = matte(px, w, h, Ground(px, w, h, a.flags & fFlat), 2);
+            int l = w, t = h, e = 0, f = 0;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (m[size_t(y) * size_t(w) + size_t(x)] > .9f) l = std::min(l, x), e = std::max(e, x + 1), t = std::min(t, y), f = std::max(f, y + 1);
+            if (e <= l) return true;
+            b.seen = {b.cut.x + l / float(w) * b.cut.w, b.cut.y + t / float(h) * b.cut.h, (e - l) / float(w) * b.cut.w, (f - t) / float(h) * b.cut.h};
+            all[on[n]].atoms.push_back(b);
+        }
+    }
+    const auto extent = [](const std::vector<Atom>& atoms) { SDL_FRect u{}; bool first = true; for (auto& a : atoms) if (!(a.flags & fBeside)) { const auto m = moved(a, a.seen); const SDL_FRect b{m.x, m.y, m.w, m.h}; u = first ? b : around(u, b); first = false; } return u; };
+    const auto add = [&](std::map<int, Group>& to, Part part, One o, float dx, float dy) {
+        auto& g = to[int(part)];
+        if (g.atoms.empty()) { g.size = from.size; g.mm = from.mm; g.flags = from.flags; }
+        for (auto a : o.atoms) { a.right += dx; a.down += dy; a.part = int(part); g.atoms.push_back(a); }
+        const auto u = extent(g.atoms);
+        g.all = {u.x, u.y, u.w, u.h};
+    };
+    float y = 0, x = 0;
+    for (auto& o : all) {
+        if (o.atoms.empty()) { stacks_.clear(); trios_.clear(); return true; }
+        const auto u = extent(o.atoms);
+        if (o.tiny) {
+            for (auto* to : {&stacks_, &trios_}) add(*to, Part::Tiny, o, x - u.x, -u.y);
+            x += u.w + width * .05f;
+            continue;
+        }
+        add(stacks_, Part::Small, o, -o.x, y - u.y);
+        add(trios_, Part::Small, o, 0, 0);
+        y += u.h + width * .013f;
+    }
+    if (!stacks_.count(int(Part::Small))) return true;
+    if (const auto t = columns_.find(int(Part::Tiny)); t != columns_.end() && !stacks_.count(int(Part::Tiny))) stacks_[int(Part::Tiny)] = trios_[int(Part::Tiny)] = t->second;
+    return true;
+}
+
+// The space for the name and for the logo is the same in the whole family, however short the name is.
+void Face::alike(Group*& name, Group*& logo) {
+    if (family_ < 0) return;
+    const auto& f = kFamilies[size_t(family_)];
+    const auto one = [&](Part p, float w, float h) -> Group* {
+        if (w <= 0 || h <= 0) return groups_.count(int(p)) ? &groups_[int(p)] : nullptr;
+        auto& g = groups_[int(p)];
+        if (g.atoms.empty()) g.all = {0, 0, w, h}; // it has none, or it could not be cut out
+        const float k = std::max(g.all.w / w, g.all.h / h), cx = g.all.x + g.all.w / 2, cy = g.all.y + g.all.h / 2;
+        g.all = {cx - w * k / 2, cy - h * k / 2, w * k, h * k};
+        return &g;
+    };
+    name = one(Part::Name, f.name_w, f.name_h);
+    logo = one(Part::Logo, f.logo, f.logo_h);
+}
+
+std::string Face::drawn() const {
+    if (!drawn_.empty()) return drawn_;
+    std::string r;
+    char t[60];
+    for (auto& [part, g] : groups_) if (part <= int(Part::Tiny) && g.box.w > 0) { std::snprintf(t, sizeof t, "; %d %.2f", part, (part == int(Part::Tiny) ? unit_width_ / 100 : g.size) * g.k / want_.mm); r += t; }
+    return r;
 }
 
 void Face::part_names(Group& g) {
@@ -384,7 +479,7 @@ bool Face::align(const GameView& v, float width) {
         }
         float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
         SDL_FRect has{};
-        for (auto& a : g.atoms) { const auto b = moved(a, a.seen); has = &a == &g.atoms[0] ? SDL_FRect{b.x, b.y, b.w, b.h} : around(has, {b.x, b.y, b.w, b.h}); }
+        for (auto& a : g.atoms) if (!(a.flags & fBeside)) { const auto b = moved(a, a.seen); has = has.w <= 0 ? SDL_FRect{b.x, b.y, b.w, b.h} : around(has, {b.x, b.y, b.w, b.h}); }
         for (auto& h : all) if (const auto* a = owner(g, h.box); a && (!tiny || info.inputs[h.input].action == gw::Action::Acl)) {
             const auto c = middle_of(h);
             const auto b = moved(*a, {c.x, c.y, 0, 0});
@@ -405,7 +500,28 @@ bool Face::align(const GameView& v, float width) {
             return false;
         }
         g.all = box;
+        g.mid = cy;
+        g.solid = {box};
+        if (part == int(Part::Left) && f.beside.w > 0) g.solid.push_back({cx + f.beside.x * u, cy + f.beside.y * u, (f.beside.w - f.beside.x) * u, (f.beside.h - f.beside.y) * u});
+        if (part <= int(Part::Right) && !f.solid.empty()) {
+            const bool left = part == int(Part::Left), mirror = std::fabs(f.left.x + f.right.w) < 1.2f && std::fabs(f.left.w + f.right.x) < 1.2f;
+            if (left || mirror) { g.solid.clear(); for (auto& q : f.solid) g.solid.push_back({cx + (left ? q.x : -q.w) * u, cy + q.y * u, (q.w - q.x) * u, (q.h - q.y) * u}); }
+            if (left || mirror) for (auto& h : all) if (const auto* a = owner(g, h.box); a && info.inputs[h.input].action < gw::Action::GameA) { // and the rings
+                const auto c = middle_of(h);
+                const auto o = moved(*a, {c.x, c.y, 0, 0});
+                const float w = 9.3f * u;
+                for (const float t : {.3f, .6f, .85f, 1.f}) { const float x = std::sqrt(1 - (t - .15f) * (t - .15f)); g.solid.push_back({o.x - w * x, o.y - w * t, 2 * w * x, 2 * w * t}); }
+            }
+        }
     }
+    if (f.shape == kGold && stacks_.count(int(Part::Small))) { // measured, as the boxes of the table
+        for (auto* to : {&stacks_, &trios_}) {
+            auto& g = (*to)[int(Part::Small)];
+            g.all = to == &stacks_ ? gw::RectF{-.0619f * width, 0, .1105f * width, .3047f * width} : gw::RectF{.4718f * width, .5216f * width, .2854f * width, .0957f * width};
+            g.solid = {g.all};
+        }
+    }
+    if (const auto t = columns_.find(int(Part::Tiny)); t != columns_.end()) for (auto* to : {&stacks_, &trios_}) if (to->count(int(Part::Tiny)) && f.tiny.w > 0) (*to)[int(Part::Tiny)] = t->second;
     return true;
 }
 
@@ -516,6 +632,13 @@ std::string Face::left_out() const {
     return r;
 }
 
+// What reaches out of the box of the family: names and characters go around it, the buttons stay as on the others.
+std::vector<SDL_FRect> Face::beside(const Group& g) {
+    std::vector<SDL_FRect> r;
+    for (auto& a : g.atoms) if (a.flags & fBeside) { const auto m = moved(a, a.seen); r.push_back({g.box.x + (m.x - g.all.x) * g.k, g.box.y + (m.y - g.all.y) * g.k, m.w * g.k, m.h * g.k}); }
+    return r;
+}
+
 std::vector<SDL_FRect> Face::solid(bool left) const {
     const auto& f = kFamilies[size_t(family_)];
     const auto it = groups_.find(int(left ? Part::Left : Part::Right));
@@ -571,12 +694,39 @@ bool Face::plan(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& rest)
     if (want.buttons && rounds_game(*v.data->info)) return arrange_rounds(r, v, want, rest);
     rounds_.clear();
     downs_.clear();
-    if (want.hinge && arrange_hinge(r, v, want)) return hinge_ = true;
+    if (want.hinge && arrange_hinge(r, v, want)) {
+        if (!want.menu) menu = sign_ = {}; // it is on the other display; everything else stays where it is
+        return hinge_ = true;
+    }
     if (want.open) return hinge_ = arrange_open(r, v, want);
-    strict_ = has_name = has_logo_ = false;
+    if (want.between == Between::Alone && want.size > 0 && arrange_size(r, v, want, rest)) return hinge_ = true;
+    if (want.between == Between::Alone) { // beside it or below it: whatever leaves it the largest, and never less than below
+        SDL_FRect old{}, to{};
+        const float least = arrange(r, v, want, old, 0) ? want.lcds(old)[0].w : 0;
+        float best = 0;
+        Want way = want, first = want;
+        for (const Between b : {Between::Stacked, Between::Row}) {
+            way.between = b;
+            if (!arrange_between(r, v, way, to)) continue;
+            if (want.lcds(to)[0].w >= least && between_ > best) best = between_, first.between = b;
+        }
+        if (best > 0 && (between_ = 0, arrange_between(r, v, first, rest))) { want_.between = Between::Alone; return hinge_ = true; }
+        plates_.clear();
+    } else if (want.between != Between::No) {
+        if (arrange_between(r, v, want, rest)) return hinge_ = true;
+        plates_.clear();
+    }
+    strict_ = tight_ = has_name = has_logo_ = false;
     if (!arrange(r, v, want, rest, 0)) return false;
     if (!want.buttons || want.sides) return true;
     if (family_ >= 0) { // smaller buttons rather than the name somewhere else than on the others
+        if (kFamilies[size_t(family_)].pad > 0) for (const float least : {.85f, .7f, .55f, .42f}) { // the surfaces differ within these: the name gets smaller, never the buttons
+            if (!arrange(r, v, want, rest, 0)) break;
+            least_ = least;
+            logos(want.holes);
+            if (has_name && has_logo_) { least_ = .4f; return true; }
+        }
+        if (kFamilies[size_t(family_)].pad > 0 && has_name) { least_ = .4f; return true; }
         strict_ = true;
         for (int less = 0; less < 4 && !(has_name && has_logo_); less++) { if (!arrange(r, v, want, rest, less)) continue; least_ = .85f; logos(want.holes); }
         if (has_name && has_logo_) return true;
@@ -593,7 +743,13 @@ bool Face::plan(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& rest)
         for (auto& [less, least] : ways) { if (!arrange(r, v, want, rest, less)) continue; least_ = least; logos(want.holes); if (has_name) break; }
     }
     least_ = .4f;
-    return has_name || arrange(r, v, want, rest, 0);
+    if (has_name) return true;
+    // No room beside the boxes of its family: everything stays, and the name goes where there is really nothing
+    if (!arrange(r, v, want, rest, 0)) return false;
+    tight_ = family_ >= 0 && kFamilies[size_t(family_)].pad > 0; // where the buttons do not give way for it
+    if (tight_) logos(want.holes);
+    tight_ = tight_ && has_name;
+    return true;
 }
 
 bool Face::arrange(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& rest, int less) {
@@ -602,6 +758,7 @@ bool Face::arrange(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& re
     want_ = want;
     hits.clear();
     sizes.clear();
+    bodies.clear();
     plates_.clear();
     fields_.clear();
     second_ = 0;
@@ -650,7 +807,7 @@ bool Face::arrange(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& re
     }
     if (!want.buttons) return true;
     const FaceFamily* family = family_ < 0 ? nullptr : &kFamilies[size_t(family_)];
-    if (family && family->left.w == 0) little = 8.5f / kPill; // alike, although the large ones differ
+    if (family && (family->left.w == 0 || second_ & fUnder)) little = 8.5f / kPill; // alike, although the large ones differ
     const bool padded = second_ & fEach || (family && family->pad > 0);
     const bool each = second_ & fEach, under = second_ & fUnder, lower = second_ & fBottom, top = second_ & fTop, plated = second_ & fRow;
     // Everything can move closer together before a button gets smaller
@@ -696,14 +853,15 @@ bool Face::arrange(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& re
         const float kt = ks * (column ? .84f : family && !family->after && !under ? .6f : t && t->all.w > s->all.w * .4f ? .64f : .8f), sw = s->all.w * ks, sh = s->all.h * ks;
         bool with = t; // ACL and Alarm beside them, or somewhere on their own
         float tw = 0, tg = 0, w = 0, h = 0;
-        const auto measure = [&] { tw = with ? t->all.w * kt : 0; tg = with ? 1.2f * mm : 0; w = sw + tg + tw + 2 * plate; h = std::max(sh, with ? t->all.h * kt : 0) + 2 * plate; };
+        const float words = family && family->shape == kGold && family->left.x < -15 && !column ? 4.6f * s->size / s->mm * ks : 0; // Judge has some below them: the four of its kind leave the room
+        const auto measure = [&] { tw = with ? t->all.w * kt : 0; tg = with ? 1.2f * mm : 0; w = sw + tg + tw + 2 * plate; h = std::max(sh, with ? t->all.h * kt : 0) + 2 * plate + words; };
         measure();
         const auto put = [&](float x, float y) {
             small = {x, y, w, h};
             const bool after = !with || (family ? family->after : t->all.x > s->all.x);
             x += plate;
-            place(*s, after ? x : x + tw + tg, y + (h - sh) / 2);
-            if (with) { t->k = kt; place(*t, after ? x + sw + tg : x, y + (h - t->all.h * kt) / 2); }
+            place(*s, after ? x : x + tw + tg, y + (h - words - sh) / 2);
+            if (with) { t->k = kt; place(*t, after ? x + sw + tg : x, y + (h - words - t->all.h * kt) / 2); }
         };
         std::vector<SDL_FRect> taken;
         if (want.menu) taken.push_back(sign_);
@@ -756,7 +914,9 @@ bool Face::arrange(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& re
             for (auto& p : spots) if (ok(p.x, p.y)) { put(p.x, p.y); return true; }
             return false;
         };
-        if (put_small()) return true;
+        // Everything printed at the small buttons stays on the first surface
+        const auto on_first = [&] { const float y = std::min(l->box.y, rr ? rr->box.y : 1e9f); return !(lower || (family && family->pad > 0)) || small.y > y || small.y + small.h + 1.9f * mm <= y; };
+        if (put_small()) return on_first();
         if (!t || t->flags & fSecond || (family && !part && !under && !family->after)) return false;
         // ACL and Alarm on their own, but still beside the small buttons, as on the units: not in the middle of the others
         with = false;
@@ -780,7 +940,7 @@ bool Face::arrange(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& re
                 const float far = std::hypot(std::max({small.x - tx - tw2, tx - small.x - small.w, 0.f}), std::max({small.y - ty - th2, ty - small.y - small.h, 0.f})) * 4 + std::hypot(tx + tw2 / 2 - small.x - small.w / 2, ty + th2 / 2 - small.y - small.h / 2) * .3f;
                 if (far < nearest && free(b, near) && std::none_of(taken.begin(), taken.end(), [&](const SDL_FRect& o) { return meet(b, o, near); })) { nearest = far; to = {tx, ty}; }
             }
-            if (nearest < 1e8f) { place(*t, to.x, to.y); adrift = !beside; return true; }
+            if (nearest < 1e8f && on_first()) { place(*t, to.x, to.y); adrift = !beside; return true; }
         }
         return false;
     };
@@ -804,6 +964,7 @@ bool Face::arrange(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& re
         std::vector<std::pair<int, SDL_FPoint>> at;
         for (auto& a : s->atoms) for (auto& h : all) if (inside(a.cut, h.box) && info.inputs[h.input].action >= gw::Action::GameA && info.inputs[h.input].action < gw::Action::Alarm) { const auto b = moved(a, {h.box.x, h.box.y, h.box.w, h.box.h}); at.push_back({h.input, {b.x + b.w / 2, b.y + b.h / 2}}); }
         for (auto& a : at) for (auto& b : at) if (a.first < b.first) pitch = std::min(pitch, std::hypot(a.second.x - b.second.x, a.second.y - b.second.y));
+        if (family && m2 == 1 && family->pitch > 0) pitch = family->pitch * s->size / s->mm; // the areas in the artwork are not that exact
         const float full = s->mm * mm / s->size * little, least = std::min(full, (want.sides ? 7.4f : tight ? 6.3f : 9 * little) * mm / pitch), fine = std::clamp((part ? 5.6f : s->mm * little - .4f) * mm / s->size, least, full);
         for (const bool c : {false, true}) {
             if (c && (tight || want.sides)) break;
@@ -848,7 +1009,10 @@ bool Face::arrange(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& re
         const float bottom = more ? std::min(b.y + b.h, l->atoms.back().box.y + l->atoms.back().box.h * .1f) : A.y + A.h - 2 * mm;
         fields_.push_back({A.x + 2 * mm, b.y, A.w - 4 * mm, bottom - b.y});
     }
-    if (lower) fields_.push_back({A.x, std::min(l->box.y, rr ? rr->box.y : 1e9f) - pad, A.w, A.h});
+    if (lower) {
+        const float y = std::min(l->box.y, rr ? rr->box.y : 1e9f);
+        fields_.push_back({A.x, small.y < y ? std::max(y - pad, small.y + small.h + 1.1f * mm) : y - pad, A.w, A.h});
+    }
     if (top) fields_.push_back(small.y > A.y + A.h / 2 ? SDL_FRect{small.x, small.y, small.w, A.y + A.h - small.y} : SDL_FRect{small.x, A.y, small.w, small.y + small.h - A.y});
 
     touchable(v, {l, rr, s, t});
@@ -863,6 +1027,9 @@ void Face::touchable(const GameView& v, const std::vector<Group*>& groups) {
         const auto* a = owner(*g, h.box);
         if (!a) continue;
         const auto act = info.inputs[h.input].action;
+        // Where the small ones lie close together, the piece with ACL and Alarm holds the others too, or the other way round: each once
+        const bool small = act >= gw::Action::GameA, tiny = act >= gw::Action::Alarm;
+        if (small && std::any_of(groups.begin(), groups.end(), [&](const Group* o) { return o && o != g && !o->atoms.empty() && o->atoms[0].part == int(tiny ? Part::Tiny : Part::Small) && owner(*o, h.box); }) && !g->atoms.empty() && g->atoms[0].part != int(tiny ? Part::Tiny : Part::Small)) continue;
         const auto b = moved(*a, {h.box.x, h.box.y, h.box.w, h.box.h});
         const auto m2 = middle_of(h);
         const auto c = moved(*a, {m2.x, m2.y, 0, 0});
@@ -876,6 +1043,7 @@ void Face::touchable(const GameView& v, const std::vector<Group*>& groups) {
         }
         hits.push_back({to, h.input, h.printed});
         if (act < gw::Action::Alarm) sizes.push_back({h.input, g->size * g->k / mm, 0});
+        bodies.push_back({h.input, {x - b.w * g->k / 2, y - b.h * g->k / 2, b.w * g->k, b.h * g->k}, false});
     }
 }
 
@@ -887,6 +1055,7 @@ bool Face::arrange_open(SDL_Renderer* r, GameView& v, const Want& want) {
     want_ = want;
     hits.clear();
     sizes.clear();
+    bodies.clear();
     plates_.clear();
     fields_.clear();
     menu = sign_ = {};
@@ -936,6 +1105,7 @@ bool Face::arrange_hinge(SDL_Renderer* r, GameView& v, const Want& want) {
     want_ = want;
     hits.clear();
     sizes.clear();
+    bodies.clear();
     plates_.clear();
     fields_.clear();
     menu = sign_ = {};
@@ -958,6 +1128,7 @@ bool Face::arrange_hinge(SDL_Renderer* r, GameView& v, const Want& want) {
     Group *l = get(Part::Left), *rr = get(Part::Right), *s = get(Part::Small), *name = get(Part::Name), *logo = get(Part::Logo), *art = get(Part::Art), *art2 = get(Part::Art2);
     const auto scale = [](const Group& g, float w, float h) { return std::min(w / g.all.w, h / g.all.h); };
     const auto put = [&](Group& g, float k, float x, float y) { g.k = k; place(g, x - g.all.w * k / 2, y - g.all.h * k / 2); }; // by its middle
+    if (want.buttons) alike(name, logo);
     constexpr float kNameW = 25, kNameH = 5, kLogoW = 9.6f, kLogoH = 8.4f; // the same for all, in mm
     if (!want.buttons) {
         second_ = 0;
@@ -987,13 +1158,14 @@ bool Face::arrange_hinge(SDL_Renderer* r, GameView& v, const Want& want) {
         else return false;
     }
     using Boxes = std::vector<SDL_FRect>;
-    const auto seen = [&](const Group& g) { Boxes b; for (auto& a : g.atoms) { const auto m = moved(a, a.seen); b.push_back({g.box.x + (m.x - g.all.x) * g.k, g.box.y + (m.y - g.all.y) * g.k, m.w * g.k, m.h * g.k}); } return b; };
+    const auto seen = [&](const Group& g) { Boxes b; if (!g.solid.empty()) { for (auto& o : g.solid) b.push_back({g.box.x + (o.x - g.all.x) * g.k, g.box.y + (o.y - g.all.y) * g.k, o.w * g.k, o.h * g.k}); return b; } for (auto& a : g.atoms) { const auto m = moved(a, a.seen); b.push_back({g.box.x + (m.x - g.all.x) * g.k, g.box.y + (m.y - g.all.y) * g.k, m.w * g.k, m.h * g.k}); } return b; };
     const auto whole = [&](const Group& g) { const auto b = seen(g); auto w = b[0]; for (auto& o : b) w = around(w, o); return w; };
     const bool each = second_ & fEach, corners = second_ & fBottom, plated = second_ & fRow;
     const FaceFamily* family = family_ < 0 ? nullptr : &kFamilies[size_t(family_)];
     const bool cross = l->mm == kCross; // those have theirs in the same place, whatever is printed around it
-    const float pad = (each ? 1.9f : corners ? 1.5f : 0) * mm, edge = each ? .9f * mm + pad : corners ? 1.2f * mm + pad : 1.8f * mm, top = low + (plated ? 1.6f : 1.1f) * mm;
+    const float pad = each || corners || (family && family->pad > 0) ? 1.7f * mm : 0, edge = pad > 0 ? 1.1f * mm + pad : 1.8f * mm, top = low + (plated ? 1.6f : 1.1f) * mm;
     const auto middle = [&](Group& g) { // of its buttons, on the display
+        if (!g.solid.empty()) return g.box.y + (g.mid - g.all.y) * g.k;
         float y0 = 1e9f, y1 = -1e9f;
         for (auto& h : v.places()) if (const auto* a = owner(g, h.box); a && v.data->info->inputs[h.input].action < gw::Action::GameA) { const auto b = moved(*a, {h.box.x, h.box.y, h.box.w, h.box.h}); y0 = std::min(y0, b.y); y1 = std::max(y1, b.y + b.h); }
         return g.box.y + ((y0 + y1) / 2 - g.all.y) * g.k;
@@ -1034,7 +1206,7 @@ bool Face::arrange_hinge(SDL_Renderer* r, GameView& v, const Want& want) {
             if (hit()) return false;
         }
         plates_.clear();
-        if (pad > 0) for (auto* g : {l, rr}) if (g) {
+        if (each || corners) for (auto* g : {l, rr}) if (g) {
             const auto w = grown(whole(*g), pad);
             plates_.push_back(each ? SDL_FRect{w.x, top, w.w, end - 1.1f * mm - top} : g == l ? SDL_FRect{A.x - 9 * mm, top, w.x + w.w - A.x + 9 * mm, end - top + 9 * mm} : SDL_FRect{w.x, top, A.x + A.w + 9 * mm - w.x, end - top + 9 * mm});
         }
@@ -1102,24 +1274,888 @@ bool Face::arrange_hinge(SDL_Renderer* r, GameView& v, const Want& want) {
             put(*art, scale(*art, wide, tall), x, from + 2 * gap + tall * 1.5f);
         }
     }
-    if (art && !beside) for (float size = 13; size >= 6.4f; size -= .6f) { // the characters where there is still room, both alike
-        const auto before = taken;
-        const auto one = [&](Group& g, float x) {
-            const float k = scale(g, size * 1.35f * mm, size * mm);
-            SDL_FPoint at{};
-            if (!find(g.all.w * k, g.all.h * k, x, end - 9 * mm, 1 * mm, at)) return false;
-            put(g, k, at.x, at.y);
-            taken.push_back(g.box);
-            return true;
-        };
-        if (one(*art, cx + A.w * (art2 ? -.14f : 0.f)) && (!art2 || one(*art2, cx + A.w * .14f))) break;
-        art->box = {};
-        if (art2) art2->box = {};
-        taken = before;
+    // The characters where there is still room, both alike. The boxes of the family come first; where those leave none, what is really drawn
+    if (art && !beside) for (const bool drawn : {false, true}) {
+        if (drawn) {
+            const auto row = whole(*s);
+            taken = {grown(lcd, 1.1f * mm), sign_, {A.x, low, A.w, row.y + row.h - low}}; // both beside the logo, not next to the small buttons
+            for (auto& p : plates_) taken.push_back(p);
+            for (auto* g : {l, rr, s, name, logo}) if (g && g->box.w > 0) for (auto& a : g->atoms) { const auto m = moved(a, a.seen); taken.push_back({g->box.x + (m.x - g->all.x) * g->k, g->box.y + (m.y - g->all.y) * g->k, m.w * g->k, m.h * g->k}); }
+        }
+        for (float size = 13; size >= (drawn ? 5.6f : 6.4f) && art->box.w <= 0; size -= drawn ? .1f : .6f) {
+            const auto before = taken;
+            const auto one = [&](Group& g, float x) {
+                const float k = scale(g, size * 1.35f * mm, size * mm);
+                SDL_FPoint at{};
+                if (!find(g.all.w * k, g.all.h * k, x, end - 9 * mm, (drawn ? .7f : 1) * mm, at)) return false;
+                put(g, k, at.x, at.y);
+                taken.push_back(g.box);
+                return true;
+            };
+            if (one(*art, cx + A.w * (art2 ? -.14f : 0.f)) && (!art2 || one(*art2, cx + A.w * .14f))) break;
+            art->box = {};
+            if (art2) art2->box = {};
+            taken = before;
+        }
+        if (art->box.w > 0) break;
     }
     has_name = name || !lost_name_;
     has_logo_ = true;
     touchable(v, {l, rr, s});
+    return true;
+}
+
+// Held sideways, both LCDs of a unit in the middle of the only display. Stacked: as high as the display, with everything else left
+// and right of them. In a row: at the top, with everything else below. They get smaller only as far as the buttons need it.
+bool Face::arrange_between(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& rest) {
+    want_ = want;
+    hits.clear();
+    sizes.clear();
+    bodies.clear();
+    menu = sign_ = {};
+    lines_ = {};
+    picture_.reset();
+    pixels_.reset();
+    second_ = 0;
+    if (!load(r, v)) return false;
+    if (const auto s2 = columns_.find(int(Part::Second)); s2 != columns_.end()) second_ = s2->second.flags;
+    flip_ = second_ & fBottom; // no room for both surfaces
+    if (flip_) second_ = 0;
+    const float mm = want.mm;
+    const auto& A = want.area;
+    const float end = A.y + A.h;
+    const bool alone = want.lcds(A).size() == 1, under = alone && second_ & fUnder;
+    const bool row = want.between == Between::Row, each = second_ & fEach, plated = second_ & fRow, field = second_ & fTop;
+    using Boxes = std::vector<SDL_FRect>;
+    const auto& info = *v.data->info;
+    const auto places = v.places();
+    const auto seen = [&](const Group& g) { Boxes b; if (!g.solid.empty()) { for (auto& o : g.solid) b.push_back({g.box.x + (o.x - g.all.x) * g.k, g.box.y + (o.y - g.all.y) * g.k, o.w * g.k, o.h * g.k}); return b; } if (g.flags & fBand && family_ >= 0) { b.push_back(g.box); return b; } for (auto& a : g.atoms) { const auto m = moved(a, a.seen); b.push_back({g.box.x + (m.x - g.all.x) * g.k, g.box.y + (m.y - g.all.y) * g.k, m.w * g.k, m.h * g.k}); } return b; };
+    const auto whole = [&](const Group& g) { const auto b = seen(g); auto w = b[0]; for (auto& o : b) w = around(w, o); return w; };
+    const auto playing = [&](const HitArea& h) { return info.inputs[h.input].action < gw::Action::GameA; };
+    const auto middle = [&](const Group& g) { // of its buttons, on the display
+        if (!g.solid.empty()) return g.box.y + (g.mid - g.all.y) * g.k;
+        float y0 = 1e9f, y1 = -1e9f;
+        for (auto& h : places) if (const auto* a = owner(g, h.box); a && playing(h)) { const auto b = moved(*a, {h.box.x, h.box.y, h.box.w, h.box.h}); y0 = std::min(y0, b.y); y1 = std::max(y1, b.y + b.h); }
+        return g.box.y + ((y0 + y1) / 2 - g.all.y) * g.k;
+    };
+    const auto shift = [&](Group& g, float x, float y) { place(g, g.box.x + x, g.box.y + y); };
+    const auto clear = [&](const SDL_FRect& b, const Boxes& of, float away) { return std::none_of(of.begin(), of.end(), [&](const SDL_FRect& o) { return meet(b, o, away); }); };
+    const auto scale = [](const Group& g, float w, float h) { return std::min(w / g.all.w, h / g.all.h); };
+    const auto put = [&](Group& g, float k, float x, float y) { g.k = k; place(g, x - g.all.w * k / 2, y - g.all.h * k / 2); }; // by its middle
+    // Without what is printed above and below a cross or a rocker, or above a round button
+    const auto bare = [&](Group g) {
+        std::vector<Atom> kept, words;
+        for (auto a : g.atoms) {
+            float y0 = 1e9f, y1 = -1e9f;
+            for (auto& h : places) if (inside(a.cut, h.box) && playing(h)) { const float y = (h.box.y + h.box.h / 2 - a.cut.y) / a.cut.h; y0 = std::min(y0, y); y1 = std::max(y1, y); }
+            if (a.flags & fBeside) continue; // put back below: complete or not at all
+            if (y1 < y0) { if (g.mm == kRound && a.cut.y > g.atoms[0].cut.y) kept.push_back(a); continue; }
+            if (!a.bits.empty()) {
+                const float step = 1 / 30.f;
+                if (row && !each && g.mm == kCross && !g.solid.empty()) { // the word below the cross: a piece of its own, closer to it
+                    int in[30] = {}, end_ = -1, from = -1;
+                    for (auto& q : a.bits) in[std::clamp(int(std::lround(q.y * 30)), 0, 29)]++;
+                    for (int i = 29; i > int(y1 * 30); i--) if (in[i] > 0 && end_ < 0) end_ = i;
+                    for (int i = end_; i > int(y1 * 30) && in[i] >= 18; i--) from = i; // it is wider than the arm
+                    if (from > 0) {
+                        Atom w = a;
+                        w.cut.y = a.cut.y + (float(from) - (in[from - 1] ? 0 : .7f)) * step * a.cut.h; // what touches its edge is not taken
+                        w.cut.h = std::min(1.f, float(end_ + 1) * step + .03f) * a.cut.h - (w.cut.y - a.cut.y);
+                        w.seen.y = std::max(a.seen.y, w.cut.y);
+                        w.seen.h = std::min(a.seen.y + a.seen.h, w.cut.y + w.cut.h) - w.seen.y;
+                        w.cut.x -= .02f * a.cut.w;
+                        w.cut.w = 1.04f * a.cut.w;
+                        w.bits.clear();
+                        w.zoom *= .86f;
+                        const auto m = moved(w, w.seen);
+                        w.down += g.mid + 18.9f * g.size / g.mm - m.y - m.h;
+                        words.push_back(w);
+                        std::vector<gw::RectF> rest_;
+                        for (auto& q : a.bits) if (q.y < (float(from) - .5f) * step) rest_.push_back(q);
+                        a.bits = rest_;
+                    }
+                }
+                const auto empty = [&](float y) { return std::none_of(a.bits.begin(), a.bits.end(), [&](const gw::RectF& b) { return b.y < y + step * .25f && b.y + b.h > y - step * .25f; }); };
+                while (y0 > 0 && !empty(y0)) y0 -= step;
+                if (g.mm == kRound) y1 = 1; else while (y1 < 1 && !empty(y1)) y1 += step;
+                y0 = std::max(y0, 0.f); y1 = std::min(y1, 1.f);
+                const float top = std::max(a.seen.y, a.cut.y + y0 * a.cut.h), low = std::min(a.seen.y + a.seen.h, a.cut.y + y1 * a.cut.h);
+                Atom b = a;
+                b.cut.y = a.cut.y + y0 * a.cut.h;
+                b.cut.h = (y1 - y0) * a.cut.h;
+                b.seen.y = top;
+                b.seen.h = low - top;
+                const auto was = moved(a, b.seen), now = moved(b, b.seen);
+                b.down += was.y - now.y;
+                b.bits.clear();
+                for (auto q : a.bits) if (q.y + q.h > y0 && q.y < y1) { q.y = (q.y - y0) / (y1 - y0); q.h /= y1 - y0; b.bits.push_back(q); }
+                a = b;
+            }
+            kept.push_back(a);
+        }
+        if (kept.empty()) return g;
+        const bool alike = !g.solid.empty();
+        g.atoms = kept;
+        const auto f = moved(kept[0], kept[0].seen);
+        SDL_FRect u{f.x, f.y, f.w, f.h};
+        for (auto& a : kept) { const auto m = moved(a, a.seen); u = around(u, {m.x, m.y, m.w, m.h}); }
+        g.all = {u.x, u.y, u.w, u.h};
+        if (alike) { // the same for the family
+            const auto& q = kFamilies[size_t(family_)];
+            const float unit = g.size / g.mm;
+            if (g.mm == kCross) {
+                float mx = 0; int n = 0;
+                for (auto& h : places) if (const auto* a = owner(g, h.box); a && playing(h)) { const auto b = moved(*a, {h.box.x, h.box.y, h.box.w, h.box.h}); mx += b.x + b.w / 2; n++; }
+                if (n >= 3) { mx = u.x + u.w / 2; g.all = {mx - 15 * unit, g.mid - 15 * unit, 30 * unit, 30 * unit}; }
+            }
+            g.solid = {g.all};
+            g.atoms.insert(g.atoms.end(), words.begin(), words.end());
+            if (g.mm == kCross) for (auto& a : columns_[int(Part::Left)].atoms) if (a.flags & fBeside) g.atoms.push_back(a);
+            if (q.beside.w > 0 && g.mm == kCross) g.solid.push_back({g.all.x + g.all.w / 2 + q.beside.x * unit, g.mid + q.beside.y * unit, (q.beside.w - q.beside.x) * unit, (q.beside.h - q.beside.y) * unit});
+        }
+        return g;
+    };
+
+    Group *l = nullptr, *rr = nullptr, *s = nullptr, *t = nullptr, *name = nullptr, *logo = nullptr, *art = nullptr, *art2 = nullptr;
+    enum Form { AsThere, InRow, Stack, Trio };
+    const auto choose = [&](int form, bool short_ones) {
+        groups_ = columns_;
+        for (auto& [part, g] : form == InRow ? rows_ : form == Stack ? stacks_ : form == Trio ? trios_ : columns_) groups_[part] = g;
+        for (auto& [part, g] : groups_) g.box = {};
+        const auto get = [&](Part p) { const auto g = groups_.find(int(p)); return g == groups_.end() ? nullptr : &g->second; };
+        l = get(Part::Left); rr = get(Part::Right); s = get(Part::Small); t = get(Part::Tiny);
+        name = get(Part::Name); logo = get(Part::Logo); art = get(Part::Art); art2 = get(Part::Art2);
+        if (!alone) alike(name, logo);
+        if (short_ones) for (auto* g : {l, rr}) if (g) { // only where they are higher than a cross is
+            g->k = 1;
+            const float high = whole(*g).h * g->mm / g->size;
+            if (high > (field ? 24.5f : 27.5f) || g->mm == kRound) if (auto b = bare(*g); g->mm != kRound || b.atoms.size() < 2) *g = b; // those with several round ones need their names
+        }
+    };
+    choose(AsThere, false);
+    if (!l || !s) return false;
+    for (auto& h : places) { // is every button needed to play there?
+        if (!playing(h)) continue;
+        bool on = false;
+        for (auto* g : {l, rr, s, t}) if (g) on |= owner(*g, h.box) != nullptr;
+        if (!on) return false;
+    }
+
+    const bool padded = each || (family_ >= 0 && kFamilies[size_t(family_)].pad > 0);
+    const float frame = 1.1f * mm, pad = padded ? 1.9f * mm : 0, side = 1.8f * mm;
+    SDL_FRect lcd{}, F{};
+    Boxes taken, block;
+    float colw = 0;
+    const auto screens = [&](float k) { // with the LCDs that large
+        const auto full = want.lcds(A);
+        const float h = full.back().y + full.back().h - full[0].y, w = full.back().x + full.back().w - full[0].x;
+        const auto all_of = [](const Boxes& b) { auto u = b[0]; for (auto& o : b) u = around(u, o); return u; };
+        if (alone) {
+            const float ratio = family_ >= 0 ? std::max(w / h, widest_lcd(kFamilies[size_t(family_)].shape)) : w / h, full_w = std::min(A.w, A.h * ratio);
+            const float lw = std::floor(full_w * k), lh = full_w / ratio * k, high = lh + 2 * frame;
+            const float x = std::floor((A.w - lw) / 2), y = row || (under && high < A.h) ? std::min(frame + .4f * mm, std::max(0.f, (A.h - lh) / 2)) : (A.h - lh) / 2;
+            rest = {A.x + x, A.y + std::max(0.f, y), A.w - 2 * x, std::min(A.h, lh + 1)};
+        }
+        else if (!row) { rest = k >= 1 ? A : SDL_FRect{A.x, A.y + A.h * (1 - k) / 2, A.w, A.h * k}; }
+        else {
+            const float rh = std::min(A.h, h * k + 1), rw = std::min(A.w, w * k + 1);
+            rest = {A.x + (A.w - rw) / 2, A.y + frame + .4f * mm, rw, rh};
+        }
+        lcd = all_of(want.lcds(rest));
+        F = grown(alone ? SDL_FRect{rest.x, rest.y, rest.w, rest.h - 1} : lcd, frame);
+        colw = F.x - A.x;
+    };
+    // Where a box of that size is free, closest to a place. Up and down counts less.
+    const auto find = [&](float w, float h, float wx, float wy, float away, float x0, float x1, SDL_FPoint& at) {
+        float best = 1e9f;
+        for (float y = A.y + h / 2 + 1.6f * mm; y + h / 2 <= end - 1.4f * mm; y += .4f * mm) for (float x = x0 + w / 2; x + w / 2 <= x1 + .01f; x += .4f * mm) {
+            const float far = std::hypot((x - wx) * 1.4f, y - wy);
+            if (far < best && clear({x - w / 2, y - h / 2, w, h}, taken, away)) { best = far; at = {x, y}; }
+        }
+        return best < 1e8f;
+    };
+    // The small ones as one block with its top at y (or its foot, with `up`); ACL and Alarm below a row, or left of it
+    const auto small_ones = [&](float cx, float y, float q, bool below, bool up) {
+        block.clear();
+        s->k = s->mm * mm / s->size * q;
+        place(*s, 0, 0);
+        const auto a = whole(*s);
+        SDL_FRect b{};
+        if (t) { t->k = s->k * (family_ >= 0 && plated ? .8f : .74f); place(*t, 0, 0); b = whole(*t); }
+        const float gap = t ? below ? 1.3f * mm : 2 * mm : 0, w = below ? std::max(a.w, b.w) : a.w + gap + b.w, h = below ? a.h + gap + b.h : std::max(a.h, b.h), in = plated ? 1.2f * mm : 0;
+        const float top = up ? y - h - in : y + in, x = cx - w / 2;
+        if (below) { shift(*s, cx - a.w / 2 - a.x, top - a.y); if (t) shift(*t, cx - b.w / 2 - b.x, top + a.h + gap - b.y); }
+        else { shift(*s, x + b.w + gap - a.x, top + (h - a.h) / 2 - a.y); if (t) shift(*t, x - b.x, top + (h - b.h) / 2 - b.y); }
+        return grown({x, top, w, h}, in);
+    };
+    SDL_FRect smalls{}, dark{}; // dark: the second surface behind both thumbs' parts
+    bool loose = false;         // ACL and Alarm somewhere on their own
+    const auto small_part = [&](float cx, float y, float q, bool below, bool up) {
+        Group* const keep = t;
+        if (loose) t = nullptr;
+        const auto b = small_ones(cx, y, q, below, up);
+        t = keep;
+        return b;
+    };
+    const auto finish = [&] { // what is taken by all that has its place
+        plates_.clear();
+        fields_.clear();
+        taken = {F};
+        if (sign_.w > 0) taken.push_back(sign_);
+        for (auto* g : {l, rr}) if (g) {
+            for (auto& o : seen(*g)) taken.push_back(o);
+            for (auto& o : beside(*g)) taken.push_back(o);
+            if (row && g->mm == kCross && !g->solid.empty() && !beside(*g).empty()) { const float u = g->size / g->mm * g->k, x = g->box.x + (g->solid[0].x + g->solid[0].w / 2 - g->all.x) * g->k; taken.push_back({x - 4 * u, middle(*g) - 19.6f * u, 8 * u, 5 * u}); } // the arrow above the cross as well
+            if (each) { plates_.push_back(grown(whole(*g), pad)); taken.push_back(plates_.back()); }
+        }
+        if (each && plates_.size() == 2) { // alike
+            const float y = std::min(plates_[0].y, plates_[1].y), y1 = std::max(plates_[0].y + plates_[0].h, plates_[1].y + plates_[1].h);
+            SDL_FRect p[2] = {plates_[0], plates_[1]};
+            for (auto& b : p) b.y = y, b.h = y1 - y;
+            if (!meet(p[0], sign_, mm) && !meet(p[1], smalls, mm)) for (int i : {0, 1}) taken.push_back(plates_[size_t(i)] = p[i]);
+        }
+        if (plated) plates_.push_back(smalls);
+        if (field) { fields_.push_back({smalls.x, smalls.y, smalls.w, end - smalls.y}); taken.push_back({smalls.x - 3 * mm, smalls.y - 1.4f * mm, smalls.w + 6 * mm, end - smalls.y + 1.4f * mm}); }
+        else taken.push_back(smalls);
+        for (auto& o : beside(*s)) taken.push_back(o);
+        for (auto& c : want.cuts) taken.push_back(c);
+        if (under) fields_.push_back(dark);
+        if (!loose || !t) return true;
+        for (float k = s->k * .8f; k > s->k * .52f; k *= .9f) {
+            t->k = k;
+            place(*t, 0, 0);
+            const auto b = whole(*t);
+            const auto keep = taken;
+            if (under) taken.push_back(dark);
+            SDL_FPoint at{};
+            const bool there = find(b.w, b.h, row ? A.x + A.w / 2 : A.x + A.w - colw / 2, smalls.y + smalls.h + b.h / 2 + 1.4f * mm, 1.3f * mm, A.x + 1.4f * mm, A.x + A.w - 1.4f * mm, at);
+            taken = keep;
+            if (!there) continue;
+            shift(*t, at.x - b.w / 2 - b.x, at.y - b.h / 2 - b.y);
+            taken.push_back(whole(*t));
+            return true;
+        }
+        return false;
+    };
+    const auto thumbs = [&](float f, float xl, float xr, float up, bool level) { // by the middles of their columns, or at the edges
+        l->k = l->mm * mm / l->size * f;
+        place(*l, 0, 0);
+        if (rr) { rr->k = rr->mm * mm / rr->size * f; place(*rr, 0, 0); }
+        const auto a = whole(*l), b = rr ? whole(*rr) : SDL_FRect{};
+        const float ml = middle(*l) - a.y, mr = rr ? middle(*rr) - b.y : 0, high = std::max(ml, mr), deep = std::max(a.h - ml, b.h - mr), down = end - side - pad - (under ? 1.6f * mm : 0);
+        // On a high display not right at the bottom
+        const float spare = std::max(0.f, down - deep - high - pad - up), raise = std::min({std::max(0.f, A.h - 75 * mm) * .3f, 22 * mm, spare});
+        float at = down - deep - raise;
+        if (at - high < up) at = std::max(at, 0.f);
+        if (!level && rr) { // each as low as it can be
+            shift(*l, 0, down - a.h - a.y - raise);
+            shift(*rr, 0, down - b.h - b.y - raise);
+        } else { shift(*l, 0, at - ml - a.y); if (rr) shift(*rr, 0, at - mr - b.y); }
+        shift(*l, (row ? A.x + 2.3f * mm + pad : xl - a.w / 2) - a.x, 0);
+        if (rr) shift(*rr, (row ? A.x + A.w - 2.3f * mm - pad - b.w : xr - b.w / 2) - b.x, 0);
+        // A camera in the way: a little further in
+        for (auto* g : {l, rr}) if (g) for (int i = 0; i < 24 && !clear(grown(whole(*g), pad), want.cuts, .8f * mm); i++) shift(*g, (g == l ? .5f : -.5f) * mm, 0);
+    };
+    const auto fits = [&](const Group& g) {
+        const auto b = grown(whole(g), pad);
+        const float in = under ? 2.6f * mm : mm;
+        if (b.x < A.x + in || b.x + b.w > A.x + A.w - in || b.y < A.y + mm || b.y + b.h > end - .7f * mm || !clear(b, want.cuts, .5f * mm)) return false;
+        for (auto& o : seen(g)) if (meet(o, F, .7f * mm) || (sign_.w > 0 && meet(o, sign_, mm))) return false;
+        return !padded || (!meet(b, F, .5f * mm) && !meet(b, sign_, mm));
+    };
+    const float low_words = family_ >= 0 && kFamilies[size_t(family_)].shape == kGold ? 2.5f : 1.4f; // Judge has words below its small buttons; all of the family leave the room
+    const auto lay = [&](float f, float q, bool below, bool level) {
+        const float cl = A.x + colw / 2, cr = A.x + A.w - colw / 2;
+        // the app's own button in the corner, narrower beside screens in a row
+        const float w = std::min(8.6f * mm, row ? colw - 1.6f * mm : 8.6f * mm);
+        if (w < 6 * mm) return false;
+        sign_ = {row ? A.x + std::min((colw - w) / 2, 2.4f * mm) : A.x + 2 * mm, A.y + 2 * mm, w, 5.8f * mm};
+        for (int i = 0; i < 40 && !clear(sign_, want.cuts, .5f * mm); i++) sign_.y += .5f * mm;
+        thumbs(f, cl, cr, row ? F.y + F.h : A.y + 9 * mm, level);
+        for (auto* g : {l, rr}) if (g && !fits(*g)) return false;
+        if (under) {
+            float y = 1e9f;
+            for (auto* g : {l, rr}) if (g) y = std::min(y, whole(*g).y);
+            y -= 1.8f * mm;
+            dark = {A.x + 1.6f * mm, y, A.w - 3.2f * mm, end - 1.6f * mm - y};
+            if (sign_.w > 0 && sign_.y + sign_.h + mm > y) return false;
+        }
+        if (!row) {
+            smalls = small_part(cr, A.y + 1.8f * mm, q, below, false);
+            if (smalls.w > colw - 2 * mm || !clear(smalls, want.cuts, .5f * mm)) return false;
+            if (rr) { const auto b = grown(whole(*rr), pad); if (smalls.y + smalls.h + 1.2f * mm > b.y) return false; }
+            else if (smalls.y + smalls.h > end - 2 * mm) return false;
+        } else {
+            float cx = A.x + A.w / 2;
+            const float lx = whole(*l).x + whole(*l).w + pad + (field ? 3.2f * mm : 0), rx = rr ? whole(*rr).x - pad - (field ? 3.2f * mm : 0) : A.x + A.w;
+            smalls = field ? small_part(cx, end - 1.6f * mm, q, false, true) : small_part(cx, F.y + F.h + 1.3f * mm, q, false, false);
+            if (smalls.x < lx + 1.6f * mm || smalls.x + smalls.w > rx - 1.6f * mm) { cx = (lx + rx) / 2; smalls = field ? small_part(cx, end - 1.6f * mm, q, false, true) : small_part(cx, F.y + F.h + 1.3f * mm, q, false, false); }
+            if (smalls.x < lx + 1.2f * mm || smalls.x + smalls.w > rx - 1.2f * mm || smalls.y + smalls.h > end - low_words * mm || (field && smalls.y - 1.4f * mm < F.y + F.h + .8f * mm) || !clear(smalls, want.cuts, .5f * mm)) return false;
+        }
+        if (under && smalls.y + smalls.h + .8f * mm > dark.y) return false;
+        return finish();
+    };
+    // Name and logo, as large as both can be; false: not both
+    const auto labels = [&](float least) {
+        const auto before = taken;
+        const float cl = A.x + colw / 2;
+        for (const float a : {1.f, .9f, .8f, .7f, .6f, .5f}) for (const float b : {1.f, .9f, .8f, .7f, .6f}) {
+            if (a < least || b < least) continue;
+            taken = before;
+            for (auto* g : {name, logo}) if (g) g->box = {};
+            const bool wordy = name && name->all.h < name->all.w * .4f;
+            const float nk = name ? scale(*name, std::min(28 * mm, row ? 28 * mm : colw - 4 * mm) * a, (wordy ? family_ >= 0 || name->flags & fHard ? 5.6f : 5 : 9) * a * mm) : 0, nw = name ? name->all.w * nk : 0, nh = name ? name->all.h * nk : 0;
+            const float lk = logo ? scale(*logo, (logo->all.w > logo->all.h * 1.6f ? 20 : 10.5f) * b * mm, 9.2f * b * mm) : 0, lw = logo ? logo->all.w * lk : 0, lh = logo ? logo->all.h * lk : 0;
+            const auto take = [&](Group* g, float k, float x, float y, float away) { // exactly there
+                if (!g) return true;
+                const SDL_FRect box{x - g->all.w * k / 2, y - g->all.h * k / 2, g->all.w * k, g->all.h * k};
+                if (box.x < A.x + mm || box.x + box.w > A.x + A.w - mm || box.y < A.y + 1.3f * mm || box.y + box.h > end - mm || !clear(box, taken, away)) return false;
+                put(*g, k, x, y);
+                taken.push_back(g->box);
+                return true;
+            };
+            if (row) { // next to each other under the small buttons
+                const float gap = name && logo ? 3 * mm : 0, cx = smalls.x + smalls.w / 2, x = cx - (nw + gap + lw) / 2, from = smalls.y + smalls.h, y = (from + end) / 2;
+                if (!field && take(name, nk, x + nw / 2, y, .6f * mm) && take(logo, lk, x + nw + gap + lw / 2, y, .6f * mm)) return true;
+                taken = before;
+                // or on both sides of them
+                SDL_FPoint at{};
+                const float lx = whole(*l).x + whole(*l).w, rx = rr ? whole(*rr).x : A.x + A.w - 3 * mm, my = (F.y + F.h + end) / 2;
+                if (name) { if (!find(nw, nh, (lx + smalls.x) / 2, my, 1 * mm, A.x + 2 * mm, cx, at)) continue; put(*name, nk, at.x, at.y); taken.push_back(name->box); }
+                if (logo) { if (!find(lw, lh, (rx + smalls.x + smalls.w) / 2, name ? at.y : my, 1 * mm, cx, A.x + A.w - 2 * mm, at) && !find(lw, lh, (lx + smalls.x) / 2, my, 1 * mm, A.x + 2 * mm, cx, at)) continue; put(*logo, lk, at.x, at.y); taken.push_back(logo->box); }
+                return true;
+            }
+            const float top = sign_.y + sign_.h, low = whole(*l).y - pad, room = low - top - nh - lh;
+            if (name && logo && room > 5 * mm) { // below the app's own button, one under the other
+                const float gap = std::min(room / 3, 7 * mm), y = top + (low - top - nh - lh - gap) / 2;
+                if (take(logo, lk, cl, y + lh / 2, mm) && take(name, nk, cl, y + lh + gap + nh / 2, mm)) return true;
+                taken = before;
+            }
+            const float beside = (std::max(sign_.x + sign_.w, A.x) + F.x) / 2;
+            if (take(logo, lk, beside, A.y + 1.8f * mm + lh / 2, mm)) { // the logo beside it, and the name under both
+                const float from = std::max(top, logo ? logo->box.y + lh : 0.f);
+                if (take(name, nk, cl, (from + low) / 2, .7f * mm)) return true;
+            }
+            taken = before;
+            SDL_FPoint at{};
+            const float right = A.x + A.w - colw / 2;
+            if (name) { if (!find(nw, nh, cl, (top + low) / 2, .8f * mm, A.x + 1.5f * mm, F.x - mm, at) && !find(nw, nh, right, A.y + A.h / 2, .8f * mm, F.x + F.w + mm, A.x + A.w - 1.5f * mm, at)) continue; put(*name, nk, at.x, at.y); taken.push_back(name->box); }
+            if (logo) { if (!find(lw, lh, beside, A.y + 6 * mm, .8f * mm, A.x + 1.5f * mm, F.x - mm, at) && !find(lw, lh, right, A.y + A.h / 2, .8f * mm, F.x + F.w + mm, A.x + A.w - 1.5f * mm, at)) continue; put(*logo, lk, at.x, at.y); taken.push_back(logo->box); }
+            return true;
+        }
+        taken = before;
+        return false;
+    };
+
+    // As large as a thumb likes them, and less only where the display is low. Of these ways the one with the largest screens, but
+    // rather with everything that is printed there and the thumbs level.
+    const float low_f = std::min(.88f, .365f * A.h / (kCross * mm)), least_q = .78f;
+    float smaller = 1; // on a display too narrow for that
+    struct Way { int form; bool below, level, cut; float worth; bool unnamed = false, apart = false; };
+    // Units that open sideways are the widest: there name and logo have what the screens leave, if anything
+    const auto named = [&](float least, bool can_go) {
+        if (alone) return true; // see below
+        if (labels(least)) return true;
+        if (!can_go) return false;
+        Group *const n = name, *const m = logo;
+        for (auto* g : {n, m}) if (g) g->box = {};
+        logo = nullptr;
+        if (!n || !labels(.5f)) { if (n) n->box = {}; name = nullptr; logo = m; if (!m || !labels(.5f)) if (m) m->box = {}; }
+        name = n; logo = m;
+        return true;
+    };
+    const Way in_a_row[] = {{InRow, false, true, false, 1}, {InRow, false, false, false, .96f}, {InRow, false, true, true, .9f}, {InRow, false, false, true, .87f}},
+              sideways[] = {{InRow, false, true, false, 1}, {InRow, false, true, false, .96f, true}, {InRow, false, false, false, .93f, true}, {InRow, false, true, true, .9f, true}, {InRow, false, false, true, .89f, true}},
+              stacked[] = {{InRow, true, true, false, 1}, {AsThere, false, true, false, .985f}, {InRow, true, false, false, .97f}, {InRow, true, true, true, .95f}, {AsThere, false, true, true, .94f}};
+    struct { float score = 0, k = 0, least_f = 0, least = 0; Way way{}; float q = 0; } best;
+    if (alone) { // the largest screen, and for that the thumbs get no smaller than they have to
+        const bool there = !rows_.count(int(Part::Small)); // in a row on the unit
+        const std::map<int, Group>* const from[] = {&columns_, &rows_, &stacks_, &trios_};
+        for (const Form form : {Trio, Stack, AsThere, InRow}) for (const int tiny : {0, 1, 2}) for (const bool cut : {false, true}) for (const bool level : {true, false}) {
+            if (!from[form]->count(int(Part::Small)) || (row && (form == Stack || (form == AsThere && !there) || tiny == 0)) || (!level && !rr)) continue;
+            const Way w{form, tiny == 0, level, cut, (cut ? under ? .8f : .88f : 1.f) * (level ? 1.f : .96f) * (tiny == 2 ? .985f : 1.f), false, tiny == 2};
+            choose(form, cut);
+            if (tiny == 2 && !t) continue;
+            loose = tiny == 2;
+            const float full = s->all.w * s->mm / s->size * mm, floor_q = form == AsThere && there && !stacks_.count(int(Part::Small)) ? .34f : .72f;
+            for (float f = 1; f > .61f; f -= .06f) {
+                const float value = w.worth * std::pow(std::min(1.f, f / .82f), .4f);
+                for (float k = 1; k > .35f && k * value > best.score; k -= .0125f) {
+                    screens(k);
+                    const float most = std::min(1.f, row ? 1.f : (colw - 2.2f * mm) / full);
+                    bool done = false;
+                    for (float q = most; q >= floor_q && !done; q *= .86f) if (lay(f, q, w.below, level)) best = {k * value * (q < .72f ? .97f : 1.f), k, f, 0, w, q}, done = true;
+                    if (done) break;
+                }
+            }
+        }
+        loose = best.way.apart;
+    } else for (const float least : {.7f, .5f, .49f}) {
+        if (least < .5f) { if (best.score > 0) break; smaller = .78f; }
+        for (const auto& w : field ? std::vector<Way>(std::begin(sideways), std::end(sideways)) : row ? std::vector<Way>(std::begin(in_a_row), std::end(in_a_row)) : std::vector<Way>(std::begin(stacked), std::end(stacked))) {
+            choose(w.form, w.cut);
+            const float least_f = low_f * smaller * (l->atoms.size() > 1 && l->mm == kRound ? .9f : 1.f); // two above each other
+            for (float k = 1; k > .4f && k * w.worth > best.score; k -= .01f) {
+                screens(k);
+                if (!row && s->all.w * s->mm / s->size * least_q * mm > colw) continue;
+                if (!lay(least_f, least_q, w.below, w.level) || !named(least, w.unnamed)) continue;
+                best = {k * w.worth, k, least_f, least, w};
+                break;
+            }
+        }
+        if (best.score > .8f) break;
+    }
+    if (best.score <= 0) return false;
+    if (alone) { // the last bit, in fine steps, with buttons hardly smaller
+        const auto was = best;
+        choose(was.way.form, was.way.cut);
+        const float full = s->all.w * s->mm / s->size * mm, floor_q = was.q < .72f ? .34f : .72f;
+        bool done = false;
+        for (float k = std::min(1.f, was.k + .1f); k > was.k + .001f && !done; k -= .0025f) {
+            screens(k);
+            const float most = std::min(1.f, row ? 1.f : (colw - 2.2f * mm) / full);
+            for (float f = was.least_f; f > std::max(.61f, was.least_f - .05f) && !done; f -= .02f)
+                for (float q = std::min(most, was.q * 1.1f); q >= std::max(floor_q, was.q * .88f) && !done; q *= .97f)
+                    if (lay(f, q, was.way.below, was.way.level)) best.k = k, best.least_f = f, best.q = q, done = true;
+        }
+    }
+    between_ = best.score;
+    screens(best.k);
+    choose(best.way.form, best.way.cut);
+    float most = 0, bf = best.least_f, bq = least_q; // and then the buttons as large as they can be with that
+    if (alone) bq = best.q;
+    // the LCDs of these are not all of one shape: no larger than on the widest
+    const bool same = !alone && !row && family_ >= 0 && kFamilies[size_t(family_)].pad > 0;
+    for (float f = same ? .94f : 1; f > best.least_f; f -= .02f) for (float q = same ? .91f : 1; q > bq && (!alone || q > best.q); q -= .03f) if (f + q * .6f > most && lay(f, q, best.way.below, best.way.level) && named(best.least, best.way.unnamed)) most = f + q * .6f, bf = f, bq = q;
+    lay(bf, bq, best.way.below, best.way.level);
+    if (row && !alone) { // on a high display not right at the top
+        const float low = std::min(whole(*l).y, rr ? whole(*rr).y : 1e9f) - pad, by = std::floor(std::max(0.f, low - (field ? F.y + F.h : smalls.y + smalls.h) - 4 * mm) * .4f);
+        const auto was = rest;
+        const auto move = [&](float d) { rest = was; rest.y += d; lcd.y += d; F.y += d; return lay(bf, bq, best.way.below, best.way.level) && named(best.least, best.way.unnamed); };
+        if (by > 0 && !move(by)) { screens(best.k); lay(bf, bq, best.way.below, best.way.level); }
+    }
+    if (!named(best.least, best.way.unnamed)) return false;
+    menu = {A.x, A.y, 0, 0};
+    menu = grown(sign_, 1.7f * mm);
+    if (alone) { // the game's name first, then the logo and the characters, each where there is room for it
+        const float cl = A.x + colw / 2, cr = A.x + A.w - colw / 2, cx = A.x + A.w / 2, up = sign_.y + sign_.h, low = whole(*l).y;
+        const auto one = [&](Group* g, float w, float h, float least, std::vector<SDL_FPoint> wishes) {
+            if (!g || g->box.w > 0) return;
+            const bool on_dark = under && g->flags & fSecond;
+            const auto keep = taken;
+            if (under && !on_dark) taken.push_back(dark);
+            for (float a = 1; a >= least; a *= .92f) {
+                const float k = scale(*g, w * a * mm, h * a * mm), gw_ = g->all.w * k, gh = g->all.h * k;
+                float nearest = 1e9f;
+                SDL_FPoint to{};
+                for (auto& p : wishes) {
+                    SDL_FPoint at{};
+                    if (!find(gw_, gh, p.x, p.y, 1.1f * mm, A.x + 1.6f * mm, A.x + A.w - 1.6f * mm, at)) break;
+                    if (on_dark && !(at.y - gh / 2 > dark.y + .8f * mm && at.y + gh / 2 < dark.y + dark.h - .6f * mm)) continue;
+                    if (const float d = std::hypot(at.x - p.x, at.y - p.y); d < nearest) nearest = d, to = at;
+                }
+                if (nearest > 1e8f) continue;
+                taken = keep;
+                put(*g, k, to.x, to.y);
+                taken.push_back(g->box);
+                return;
+            }
+            taken = keep;
+        };
+        const float side_top = up + (low - up) * .3f, side_low = up + (low - up) * .7f, below = (F.y + F.h + end) / 2, right_free = rr ? (smalls.y + smalls.h + whole(*rr).y) / 2 : A.y + A.h * .6f;
+        const bool wordy = name && name->all.h < name->all.w * .4f;
+        if (name) {
+            const bool drawn = name->flags & (fDrawn | fHard);
+            const float w = drawn ? 30 : 24, h = !drawn ? 4.8f : wordy ? 6 : 13;
+            if (under) one(name, 30, 14, .45f, {{cx, (std::max(F.y + F.h, dark.y) + end) / 2}}), one(name, 30, 14, .45f, {{cx, (std::max(F.y + F.h, dark.y) + end) / 2}, {cl, dark.y + dark.h / 2}, {cr, dark.y + dark.h / 2}});
+            else if (row) one(name, w, h, .5f, {{cx - 14 * mm, below}, {cx, below}, {cl, side_low}});
+            else one(name, w, h, .5f, {{cl, side_low}, {cr, right_free}});
+        }
+        one(logo, 14, 10.5f, .55f, row ? std::vector<SDL_FPoint>{{cx + 14 * mm, below}, {cx, below}, {cr, right_free}} : std::vector<SDL_FPoint>{{cl, side_top}, {cr, right_free}});
+        if (art) one(art, 17, 13, .6f, {{cl, (side_top + side_low) / 2}, {cr, right_free}, {cx, below}});
+        if (art2) one(art2, 17, 13, .6f, {{cr, right_free}, {cl, (side_top + side_low) / 2}});
+        art = art2 = nullptr;
+    }
+    // The characters where there is still room: both alike, or just one of them
+    const auto character = [&](Group& g, float size, float x0, float x1, float wx, float wy) {
+        const float k = scale(g, size * 1.35f * mm, size * mm);
+        SDL_FPoint at{};
+        if (!find(g.all.w * k, g.all.h * k, wx, wy, 1.6f * mm, x0, x1, at)) return false;
+        put(g, k, at.x, at.y);
+        taken.push_back(g.box);
+        return true;
+    };
+    const float cx = A.x + A.w / 2, x0 = A.x + 1.5f * mm, x1 = A.x + A.w - 1.5f * mm, right = A.x + A.w - colw / 2, from = smalls.y + smalls.h, free_to = rr ? grown(whole(*rr), pad).y : end;
+    const float cl = A.x + colw / 2, mid = (F.y + F.h + end) / 2, high = (from + free_to) / 2;
+    bool set = false;
+    for (float size = rr || row ? 13 : 16; art && art2 && size >= 8 && !set; size -= .7f) {
+        const auto before = taken;
+        set = row ? character(*art, size, x0, cx, A.x + A.w * .3f, mid) && character(*art2, size, cx, x1, A.x + A.w * .7f, mid)
+            : rr ? character(*art, size, x0, F.x, cl, A.y + A.h * .5f) && character(*art2, size, cx, x1, right, high)
+                 : character(*art, size, cx, x1, right, from + (end - from) * .3f) && character(*art2, size, cx, x1, right, from + (end - from) * .7f);
+        if (!set) { taken = before; art->box = art2->box = {}; }
+    }
+    for (auto* g : {art2, art}) if (g && !set) for (float size = 13; size >= 7.4f && !set; size -= .7f) set = character(*g, size, cx, x1, row ? A.x + A.w * .7f : right, row ? mid : high) || character(*g, size, x0, cx, row ? A.x + A.w * .3f : cl, row ? mid : A.y + A.h * .5f);
+    has_name = name || !lost_name_;
+    has_logo_ = true;
+    touchable(v, {l, rr, s, t});
+    return true;
+}
+
+bool Face::two_sizes(const gw::GameInfo& g) {
+    return g.screen_count == 1 && named("ball flagman vermin fires judge judgeo manholeg helmet helmeto lion pchute octopus popeye chef mmouse egg fire tbridge fireatk stennis "
+                                        "dkjr mariocm manhole tfish mariotj smb smbn climber climbern bfight bfightn", g.id);
+}
+
+// Held sideways, the only LCD of a unit in one of two sizes, with everything in the same place on all of them. Large: Game A, Game B
+// and Time above each other at the top right, the buttons for the thumbs low at both sides. Small: these in a row below the LCD, and
+// larger ones for the thumbs. All in mm, as Octopus and Egg have it.
+bool Face::arrange_size(SDL_Renderer* r, GameView& v, const Want& want, SDL_FRect& rest) {
+    want_ = want;
+    hits.clear();
+    sizes.clear();
+    bodies.clear();
+    plates_.clear();
+    fields_.clear();
+    menu = sign_ = {};
+    lines_ = {};
+    picture_.reset();
+    pixels_.reset();
+    second_ = 0;
+    if (!load(r, v)) return false;
+    if (const auto s2 = columns_.find(int(Part::Second)); s2 != columns_.end()) second_ = s2->second.flags;
+    flip_ = second_ & fBottom;
+    if (flip_) second_ = 0;
+    const float mm = want.mm;
+    const auto& A = want.area;
+    const auto& info = *v.data->info;
+    const auto places = v.places();
+    const bool large = want.size == 1;
+    constexpr float kWidest = 1.5723f, kUsual = 1.5611f; // width by height: of all with the wide face, and of Octopus and Egg
+    const float high = large ? std::min((A.w - 44.45f * mm) / kWidest, A.h - 4.2f * mm) : std::min((A.w - 61.2f * mm) / kWidest, A.h - 14.86f * mm);
+    const auto full = want.lcds(A)[0];
+    if (high < 25 * mm || full.h <= 0) return false;
+    { // the width is the same for all, the height follows
+        const float w = std::floor(high * kWidest), lh = high * kUsual / (full.w / full.h), x = std::floor((A.w - w) / 2);
+        rest = {A.x + x, A.y + (large ? (A.h - lh) / 2 : 1.5f * mm), A.w - 2 * x, lh + 1};
+    }
+    const float frame = 1.1f * mm, end = A.y + A.h, W = A.w / mm, H = A.h / mm;
+    const auto F = grown({rest.x, rest.y, rest.w, rest.h - 1}, frame);
+    const float colw = F.x - A.x;
+
+    groups_ = columns_;
+    for (auto& [part, g] : groups_) g.box = {};
+    const auto get = [&](Part p) { const auto g = groups_.find(int(p)); return g == groups_.end() ? nullptr : &g->second; };
+    Group *l = get(Part::Left), *rr = get(Part::Right), *s = get(Part::Small), *t = get(Part::Tiny), *name = get(Part::Name), *logo = get(Part::Logo), *art = get(Part::Art), *art2 = get(Part::Art2);
+    if (!l || !rr || !s) return false;
+    const auto action = [&](const HitArea& h) { return info.inputs[h.input].action; };
+    const auto middle = [&](const Atom& a, const HitArea& h) { const auto m = middle_of(h); const auto c = moved(a, {m.x, m.y, 0, 0}); return SDL_FPoint{c.x, c.y}; };
+    const auto on_display = [&](const Group& g, const Atom& a, const gw::RectF& b) { const auto m = moved(a, b); return SDL_FRect{g.box.x + (m.x - g.all.x) * g.k, g.box.y + (m.y - g.all.y) * g.k, m.w * g.k, m.h * g.k}; };
+    // What there really is of a part
+    const auto seen = [&](const Group& g) {
+        std::vector<SDL_FRect> b;
+        for (auto& a : g.atoms) {
+            if (a.bits.empty() || g.flags & fBand) b.push_back(on_display(g, a, a.seen));
+            else for (auto& q : a.bits) b.push_back(on_display(g, a, {a.cut.x + q.x * a.cut.w, a.cut.y + q.y * a.cut.h, q.w * a.cut.w, q.h * a.cut.h}));
+        }
+        return b;
+    };
+    const auto whole = [&](const Group& g) { const auto b = seen(g); auto u = b[0]; for (auto& o : b) u = around(u, o); return u; };
+    const auto close = [&](Group& g) { // its box, after parts were moved
+        SDL_FRect u{};
+        for (auto& a : g.atoms) { const auto m = moved(a, a.seen); u = &a == &g.atoms[0] ? SDL_FRect{m.x, m.y, m.w, m.h} : around(u, {m.x, m.y, m.w, m.h}); }
+        g.all = {u.x, u.y, u.w, u.h};
+        g.solid.clear();
+    };
+    const auto shift = [&](Group& g, float x, float y) { place(g, g.box.x + x, g.box.y + y); };
+
+    // A piece of an atom, from and to as fractions of its cut; only where there is nothing in between
+    const auto piece = [&](Atom a, float x0, float y0, float x1, float y1) {
+        const auto was = a;
+        a.cut = {was.cut.x + x0 * was.cut.w, was.cut.y + y0 * was.cut.h, (x1 - x0) * was.cut.w, (y1 - y0) * was.cut.h};
+        float l0 = 1e9f, t0 = 1e9f, l1 = -1e9f, t1 = -1e9f;
+        a.bits.clear();
+        for (auto q : was.bits) {
+            const float cx = q.x + q.w / 2, cy = q.y + q.h / 2;
+            if (cx < x0 || cx > x1 || cy < y0 || cy > y1) continue;
+            l0 = std::min(l0, q.x); t0 = std::min(t0, q.y); l1 = std::max(l1, q.x + q.w); t1 = std::max(t1, q.y + q.h);
+            a.bits.push_back({(q.x - x0) / (x1 - x0), (q.y - y0) / (y1 - y0), q.w / (x1 - x0), q.h / (y1 - y0)});
+        }
+        if (a.bits.empty()) { l0 = x0; t0 = y0; l1 = x1; t1 = y1; }
+        const float sx = std::max(was.seen.x, was.cut.x + std::max(l0, x0) * was.cut.w), sy = std::max(was.seen.y, was.cut.y + std::max(t0, y0) * was.cut.h);
+        a.seen = {sx, sy, std::min(was.seen.x + was.seen.w, was.cut.x + std::min(l1, x1) * was.cut.w) - sx, std::min(was.seen.y + was.seen.h, was.cut.y + std::min(t1, y1) * was.cut.h) - sy};
+        const auto m = moved(was, a.seen), n = moved(a, a.seen); // where it was
+        a.right += m.x - n.x;
+        a.down += m.y - n.y;
+        return a;
+    };
+    // What is printed below the buttons of an atom, as a piece of its own; false: nothing, or it touches them
+    const auto word_below = [&](const Atom& a, Atom& button, Atom& word) {
+        float low = -1;
+        for (auto& h : places) if (inside(a.cut, h.box) && action(h) < gw::Action::GameA) low = std::max(low, (h.box.y + h.box.h / 2 - a.cut.y) / a.cut.h);
+        if (low < 0 || a.bits.empty()) return false;
+        const auto empty = [&](float y) { return std::none_of(a.bits.begin(), a.bits.end(), [&](const gw::RectF& b) { return b.y < y && b.y + b.h > y; }); };
+        float from = low, to;
+        while (from < 1 && !empty(from)) from += .008f;
+        for (to = from; to < 1 && empty(to); ) to += .008f;
+        if (to >= 1) return false;
+        button = piece(a, 0, 0, 1, (from + to) / 2);
+        word = piece(a, 0, (from + to) / 2, 1, 1);
+        return true;
+    };
+
+    // The small ones, each with what is printed at it: `at` is where they are, in mm
+    using Spots = std::vector<std::pair<gw::Action, SDL_FPoint>>;
+    const bool crystal = named("smb climber bfight", info.id), words = named("ball flagman vermin fires judge judgeo manholeg helmet helmeto lion", info.id); // words: above the small ones, not below
+    const auto one_by_one = [&](Part part, float k, const Spots& at) {
+        auto& g = groups_[int(part)];
+        const auto rows = rows_.find(int(part)), stacks = stacks_.find(int(part));
+        if (rows != rows_.end()) g = rows->second; else if (stacks != stacks_.end()) g = stacks->second; else g = columns_.at(int(part));
+        g.k = k;
+        if (words && part == Part::Tiny) { // ACL and Alarm, cut out together
+            std::vector<float> xs;
+            for (auto& h : places) if (owner(g, h.box)) xs.push_back(h.box.x + h.box.w / 2);
+            if (xs.size() == 2) {
+                std::vector<Atom> both;
+                for (auto& a : g.atoms) {
+                    const float x = ((xs[0] + xs[1]) / 2 - a.cut.x) / a.cut.w;
+                    if (x < .1f || x > .9f) { both.push_back(a); continue; }
+                    both.push_back(piece(a, 0, 0, x, 1));
+                    both.push_back(piece(a, x, 0, 1, 1));
+                }
+                g.atoms = both;
+            }
+        }
+        struct One { SDL_FPoint is, to; };
+        std::vector<One> all;
+        for (auto& h : places) if (const auto* a = owner(g, h.box)) for (auto& [act, p] : at) if (act == action(h)) all.push_back({middle(*a, h), {(A.x + p.x * mm) / g.k, (A.y + p.y * mm) / g.k}});
+        if (all.empty()) return false;
+        for (auto& a : g.atoms) {
+            const auto m = moved(a, a.seen);
+            const auto far = [&](const One& o) { return std::hypot(m.x + m.w / 2 - o.is.x, (m.y + m.h / 2 - o.is.y) * .5f); };
+            const auto& o = *std::min_element(all.begin(), all.end(), [&](const One& x, const One& y) { return far(x) < far(y); });
+            a.right += o.to.x - o.is.x;
+            a.down += o.to.y - o.is.y;
+            if (large && words && part == Part::Small && !(a.flags & (fBeside | fOnly))) a.down += .3f * mm / g.k; // above its button: clear of the one before
+            if (large && a.flags & fBeside) { // printed below its button: left of it, there the next one follows
+                a.zoom *= std::min(1.f, 8.1f * mm / (m.w * g.k));
+                const auto n = moved(a, a.seen);
+                a.right += o.to.x - 5.25f * mm / g.k - (n.x + n.w);
+                a.down += o.to.y - (n.y + n.h / 2);
+            }
+        }
+        close(g);
+        place(g, g.all.x * g.k, g.all.y * g.k);
+        return true;
+    };
+    using Act = gw::Action;
+    // With words above them they need more height where they are below each other: a little smaller, and closer
+    const bool two_lines = std::any_of(s->atoms.begin(), s->atoms.end(), [](const Atom& a) { return a.flags & fBeside; }), b_there = std::any_of(places.begin(), places.end(), [&](const HitArea& h) { return action(h) == Act::GameB; });
+    const float step = 9.35f, small = (large ? 6.68f : 6.48f) * (two_lines || (large && words) ? .88f : 1.f), right = W - 137.57f, x0 = W / 2 - 68.785f, foot = H - 63.5f;
+    const Act second = b_there ? Act::GameB : Act::Alarm; // some have just one game, and a larger button for the alarm
+    if (crystal && large) { // both buttons in one dark surface: their names above it instead of beside it, and ACL and Alarm below
+        if (s->atoms.size() != 1 || !t) return false;
+        const Atom a = s->atoms[0];
+        const auto at = [&](float f) { return (a.seen.x + f * a.seen.w - a.cut.x) / a.cut.w; };
+        Atom parts[3] = {piece(a, 0, 0, at(.258f), 1), piece(a, at(.258f), 0, at(.753f), 1), piece(a, at(.753f), 0, 1, 1)};
+        const auto pill = moved(parts[1], parts[1].seen);
+        s->k = std::min(small * mm / s->size, (colw - 2.6f * mm) / pill.w);
+        const float cx = A.x + A.w - colw / 2;
+        for (int i : {0, 1, 2}) {
+            auto& p = parts[i];
+            if (i != 1) p.zoom *= .9f;
+            const auto m = moved(p, p.seen);
+            p.right += (cx + float(i - 1) * pill.w * s->k * .26f) / s->k - (m.x + m.w / 2);
+            p.down += (A.y + (i == 1 ? 10.2f : 3.6f) * mm) / s->k - (m.y + m.h / 2);
+        }
+        s->atoms = {parts[0], parts[1], parts[2]};
+        close(*s);
+        place(*s, s->all.x * s->k, s->all.y * s->k);
+        t->k = std::min(s->k * .74f, (colw - 2 * mm) / t->all.w);
+        place(*t, cx - t->all.w * t->k / 2, A.y + 19 * mm - t->all.h * t->k / 2);
+    } else {
+        const auto on_camera = [&](const Group& g) { const auto b = seen(g); return std::any_of(b.begin(), b.end(), [&](const SDL_FRect& o) { return std::any_of(want.cuts.begin(), want.cuts.end(), [&](const SDL_FRect& c) { return meet(o, c, .4f * mm); }); }); };
+        if (!one_by_one(Part::Small, small * mm / s->size, large ? Spots{{Act::GameA, {130.51f + right, 5.34f}}, {second, {130.51f + right, words ? 5.34f + step : 15.25f}}, {Act::Time, {130.51f + right, words ? 5.34f + 2 * step : 24.84f}}}
+                                                                 : Spots{{Act::GameA, {63.71f + x0, 55.96f + foot}}, {second, {75.09f + x0, 55.96f + foot}}, {Act::Time, {86.47f + x0, 55.96f + foot}}})) return false;
+        if (large && !words && (on_camera(*s) || A.h < 60 * mm) && !one_by_one(Part::Small, small * .93f * mm / s->size, {{Act::GameA, {130.51f + right, 5}}, {second, {130.51f + right, 14.2f}}, {Act::Time, {130.51f + right, 23.2f}}})) return false; // closer, to end above it, or on a low display
+        if (t && !one_by_one(Part::Tiny, s->k * .74f, large ? Spots{{Act::Alarm, {120.48f + right, words ? 9.6f : 11.67f}}, {Act::Acl, {120.48f + right, two_lines ? 25.6f : words ? 20.f : 18.92f}}}
+                                                            : Spots{{Act::Alarm, {(words ? 45.4f : 48.84f) + x0, 56.14f + foot}}, {Act::Acl, {54.15f + x0, 56.14f + foot}}})) return false;
+        for (auto* g : {s, t}) if (g) { // printed above them on some: a little lower then
+            const float top = large ? A.y + (words && g == s ? -.4f : .9f) * mm : F.y + F.h + (two_lines ? 1 : .7f) * mm;
+            if (g->box.y < top) shift(*g, 0, top - g->box.y);
+            if (const float over = g->box.y + g->box.h - (end - .8f * mm); over > 0) shift(*g, 0, -over);
+        }
+    }
+
+    // The buttons for the thumbs
+    const auto playing = [&](const Group& g) { std::vector<SDL_FPoint> r2; for (auto& h : places) if (const auto* a = owner(g, h.box); a && action(h) < Act::GameA) r2.push_back(middle(*a, h)); return r2; };
+    const auto lefts = playing(*l);
+    const bool rocker = lefts.size() == 2 && std::fabs(lefts[0].x - lefts[1].x) > std::fabs(lefts[0].y - lefts[1].y), pad = lefts.size() > 2 || rocker; // pad: a cross, or left and right in one piece
+    float words_at = 51.35f + foot; // their foot
+    constexpr uint32_t fLower = 1u << 30; // here only: goes to that line
+    float less = 1; // smaller beside a camera
+    const auto thumb = [&](Group& g, bool left) {
+        const auto on = playing(g);
+        if (on.empty()) return false;
+        const bool cross = on.size() > 2 || (left && rocker), two = on.size() == 2 && !cross;
+        if (pad && !large) { // the words below all on one line
+            std::vector<Atom> all;
+            for (auto a : g.atoms) { Atom b, w; if (!(crystal && left) && word_below(a, b, w)) { all.push_back(b); w.flags |= fLower; all.push_back(w); } else { if (std::none_of(places.begin(), places.end(), [&](const HitArea& h) { return inside(a.cut, h.box); })) a.flags |= fLower; all.push_back(a); } }
+            g.atoms = all;
+            close(g);
+        }
+        SDL_FPoint c{};
+        for (auto& p : on) c.x += p.x / on.size(), c.y += p.y / on.size();
+        float size = large ? cross ? 8.06f : two ? 8 : 10.14f : 11.44f, x = large ? two ? 13.4f : 11.26f : 19.72f, y = large ? two ? 47.1f : 47.96f : two ? 40.22f : 50.81f;
+        const auto set = [&](float mms) { g.k = mms * less * mm / g.size; place(g, 0, 0); };
+        set(size);
+        if (cross) { // as large as its place is wide, or by how far apart the directions are
+            float apart = 1e9f;
+            for (size_t i = 0; i < on.size(); i++) for (size_t k = 0; k < i; k++) apart = std::min(apart, std::hypot(on[i].x - on[k].x, on[i].y - on[k].y));
+            if (!large) set((rocker ? 13 : 9.2f) / apart * g.size);
+            const float w = colw - (large ? 1.7f : 1.9f) * mm, is = whole(g).w;
+            if (is > w && (large || rocker)) g.k *= w / is, place(g, 0, 0);
+            y = large && !rocker ? 44.5f : y;
+        }
+        if (pad && !large) x = colw / mm / 2, y = 35.5f;
+        if (large && two && !g.atoms.empty() && g.atoms[0].flags & fBand) x = 14.6f; // for the words on the outside
+        shift(g, A.x + (left ? x : W - x) * mm - (c.x - g.all.x) * g.k, A.y + (y + foot) * mm - (c.y - g.all.y) * g.k);
+        if (pad && !large) {
+            for (auto& a : g.atoms) if (a.flags & fLower) { const auto m = moved(a, a.seen); const bool sign = m.h * g.k > 3.4f * mm; a.down += (A.y + (words_at - (sign ? rocker ? 1.45f : 1.05f : left || rocker || named("dkjr", info.id) ? 0 : .4f)) * mm - g.box.y) / g.k + g.all.y - (m.y + (sign ? m.h / 2 : m.h)); }
+            const auto was = g.all;
+            const float bx = g.box.x, by = g.box.y;
+            close(g);
+            place(g, bx + (g.all.x - was.x) * g.k, by + (g.all.y - was.y) * g.k);
+            if (crystal && left) words_at = (g.box.y + g.box.h - A.y) / mm; // it has one of its own there
+            return true;
+        }
+        auto b = whole(g);
+        if (cross) shift(g, A.x + (left ? colw / 2 : A.w - colw / 2) - b.x - b.w / 2, 0);
+        if (const float over = b.y + b.h - (end - 1.2f * mm); over > 0) shift(g, 0, -over);
+        if (g.flags & fBand || (!g.atoms.empty() && g.atoms[0].flags & fBand)) return true; // these reach to the edge and the screen
+        b = whole(g);
+        if (two && b.w > colw - 3 * mm) { // words beside them that take all the room: a little smaller, and closer
+            for (auto& a : g.atoms) if (std::none_of(places.begin(), places.end(), [&](const HitArea& h) { return inside(a.cut, h.box); })) { const auto m = moved(a, a.seen); const bool before = (m.x + m.w / 2 - g.all.x) * g.k + g.box.x < g.box.x + (c.x - g.all.x) * g.k; a.zoom *= .86f; a.right += (before ? 1 : -1) * (.07f * m.w + .2f * mm / g.k); }
+            const auto was = g.all;
+            const float bx = g.box.x, by = g.box.y;
+            close(g);
+            place(g, bx + (g.all.x - was.x) * g.k, by + (g.all.y - was.y) * g.k);
+            b = whole(g);
+        }
+        const float lo = left ? A.x + .8f * mm : F.x + F.w + .7f * mm, hi = left ? F.x - .7f * mm : A.x + A.w - .8f * mm;
+        if (b.x < lo) shift(g, lo - b.x, 0); else if (b.x + b.w > hi) shift(g, hi - b.x - b.w, 0);
+        return true;
+    };
+    std::vector<SDL_FRect> above; // where the cross was before: the figure keeps its place beside that
+    const auto level = [&] { // the middle of the cross as high as the middle of the button: lower, or the button higher where there is no room below
+        if (!pad || rocker || !large) return;
+        const auto mid = [&](const Group& g) { const auto p = playing(g); float y = 0; for (auto& o : p) y += o.y / p.size(); return g.box.y + (y - g.all.y) * g.k; };
+        const float by = mid(*rr) - mid(*l), room = end - 1.2f * mm - whole(*l).y - whole(*l).h, down = std::min(by, std::max(room, 0.f));
+        if (down > .1f * mm) { above.clear(); for (auto& o : seen(*l)) above.push_back(o); }
+        shift(*l, 0, down);
+        shift(*rr, 0, down - by);
+    };
+    const auto both = [&] {
+        if (!thumb(*l, true) || !thumb(*rr, false)) return false;
+        level();
+        if (pad || lefts.size() != 1 || playing(*rr).size() != 1) return true;
+        // One on each side: level, and as far from the edge, if longer words moved one of them
+        const auto spot = [&](const Group& g) { const auto p = playing(g)[0]; return SDL_FPoint{g.box.x + (p.x - g.all.x) * g.k, g.box.y + (p.y - g.all.y) * g.k}; };
+        const auto a = spot(*l), b = spot(*rr);
+        if (std::fabs(a.y - b.y) > .3f * mm) shift(a.y > b.y ? *l : *rr, 0, -std::fabs(a.y - b.y));
+        const float in_l = a.x - A.x, in_r = A.x + A.w - b.x;
+        if (std::fabs(in_l - in_r) > .3f * mm) { if (in_l > in_r) shift(*l, std::max(in_r - in_l, A.x + .8f * mm - whole(*l).x), 0); else shift(*rr, std::min(in_r - in_l, A.x + A.w - .8f * mm - whole(*rr).x - whole(*rr).w), 0); }
+        return true;
+    };
+    if (!both()) return false;
+    const auto on_camera = [&](const Group& g) {
+        auto b = seen(g);
+        if (!g.atoms.empty() && g.atoms[0].flags & fBand) { b.clear(); for (auto& h : places) if (const auto* a = owner(g, h.box)) b.push_back(on_display(g, *a, {h.box.x, h.box.y, h.box.w, h.box.h})); } // not the lines
+        return std::any_of(b.begin(), b.end(), [&](const SDL_FRect& o) { return std::any_of(want.cuts.begin(), want.cuts.end(), [&](const SDL_FRect& c) { return meet(o, c, .5f * mm); }); });
+    };
+    const auto further_in = [&](Group& g, bool left) { // as far as there is room
+        const auto was = g;
+        for (auto b = whole(g); on_camera(g) && (left ? b.x + b.w < F.x - 1.1f * mm : b.x > F.x + F.w + 1.1f * mm); b = whole(g)) shift(g, (left ? .4f : -.4f) * mm, 0);
+        if (!on_camera(g)) return true;
+        g = was;
+        return false;
+    };
+    const auto under_small = [&] { // the small buttons reach down to them on a low display
+        const auto a = seen(*rr), b = seen(*s);
+        return large && A.h < 60 * mm && std::any_of(a.begin(), a.end(), [&](const SDL_FRect& o) { return std::any_of(b.begin(), b.end(), [&](const SDL_FRect& c) { return meet(o, c, .3f * mm); }); });
+    };
+    const auto fl = *l, fr = *rr;
+    const auto clear_of_it = [&] { return further_in(*l, true) && further_in(*rr, false); };
+    for (float down = .4f; pad && !large && down < 5 && !clear_of_it(); down += .4f) { // a cross keeps its size: lower, both alike, if there is room
+        *l = fl; *rr = fr;
+        shift(*l, 0, down * mm); shift(*rr, 0, down * mm);
+        if (std::max(whole(*l).y + whole(*l).h, whole(*rr).y + whole(*rr).h) > end - 1.2f * mm) { *l = fl; *rr = fr; break; }
+    }
+    for (const auto was = whole(*l), was_r = whole(*rr); under_small() || !(further_in(*l, true) && further_in(*rr, false)); ) { // both alike, and as low as before
+        less -= .04f;
+        if (less < .72f) { *l = fl; *rr = fr; break; }
+        *l = columns_[int(Part::Left)]; *rr = columns_[int(Part::Right)];
+        if (!both()) return false;
+        for (auto& [g, b] : {std::pair<Group*, SDL_FRect>{l, was}, {rr, was_r}}) { const auto n = whole(*g); shift(*g, 0, b.y + b.h - n.y - n.h); }
+        level();
+    }
+
+    sign_ = {A.x + (large ? 2 : 2.4f) * mm, A.y + 2 * mm, 8.6f * mm, 5.8f * mm};
+    for (int i = 0; i < 40 && std::any_of(want.cuts.begin(), want.cuts.end(), [&](const SDL_FRect& c) { return meet(sign_, c, .5f * mm); }); i++) sign_.y += .5f * mm;
+    menu = grown(sign_, 1.7f * mm);
+
+    // Name, logo and characters: at their place, or as close to it as there is room
+    std::vector<SDL_FRect> taken = want.cuts;
+    taken.push_back(F);
+    taken.push_back(sign_);
+    for (auto* g : {l, rr, s, t}) if (g) for (auto& b : seen(*g)) taken.push_back(b);
+    const auto print = [&](Group* g, float w, float h, float least, SDL_FPoint wish) {
+        if (!g) return;
+        for (float a = 1; a >= least; a *= .94f) {
+            const float k = std::min(w * a * mm / g->all.w, h * a * mm / g->all.h), bw = g->all.w * k, bh = g->all.h * k;
+            float best = 1e9f;
+            SDL_FPoint at{};
+            const auto look = [&](float x, float y) {
+                const float far = std::hypot(x - wish.x, y - wish.y);
+                const SDL_FRect b{x - bw / 2, y - bh / 2, bw, bh};
+                if (far >= best || b.x < A.x + 1.2f * mm || b.x + b.w > A.x + A.w - 1.2f * mm || b.y < A.y + 1.2f * mm || b.y + b.h > end - 1.2f * mm) return;
+                if (std::any_of(taken.begin(), taken.end(), [&](const SDL_FRect& o) { return meet(b, o, .8f * mm); })) return;
+                best = far; at = {x, y};
+            };
+            look(wish.x, wish.y);
+            if (best > 0) for (float y = A.y; y < end; y += .4f * mm) for (float x = A.x; x < A.x + A.w; x += .4f * mm) look(x, y);
+            if (best > 14 * mm) continue;
+            g->k = k;
+            place(*g, at.x - bw / 2, at.y - bh / 2);
+            taken.push_back(g->box);
+            return;
+        }
+    };
+    const auto at = [&](float x, float y) { return SDL_FPoint{A.x + x * mm, A.y + y * mm}; };
+    const bool pair = lefts.size() == 1 && playing(*rr).size() == 1;
+    const bool wordy = name && name->all.h < name->all.w * .4f, drawn = name && name->flags & (fDrawn | fHard);
+    const float mid = colw / mm / 2;
+    if (pad && !large) { // the logo and the figures above the button on the right, the name above the cross
+        print(logo, 14, 9.2f, .5f, at(W - mid, 6.9f));
+        print(name, drawn ? 25.4f : 24, crystal ? 8 : !drawn ? 4.8f : wordy ? 6 : 13, .4f, at(mid, 14.8f));
+        print(art, 17, 9.4f, .5f, at(W - mid, 18.4f));
+    } else {
+        const auto before = taken;
+        for (int close = 0; close < 3; close++) { // all of them, if need be with a smaller logo, higher up
+            taken = before;
+            for (auto* g : {logo, name, art, art2}) if (g) g->box = {};
+            print(logo, 14, close ? 10.5f - 1.5f * close : 10.5f, .5f, large ? close ? at(10.6f, 14.6f - .9f * close) : at(10.6f, 17.68f) : at(W - 19.8f, 14.86f));
+            print(name, large ? 17.19f : drawn ? 25.4f : 24, crystal ? 8 : !drawn ? 4.8f : wordy ? 6 : 13, .4f, large ? pair && !words ? at(W - 10.56f, 35.9f) : at(10.6f, close ? 20 : 27.4f) : at(14.54f, 14.8f));
+            taken.insert(taken.end(), above.begin(), above.end());
+            print(art, 17, 13, .5f, large ? at(10.6f, 30) : at(W / 2 + 35, H - 6.5f));
+            if (art && art->box.w <= 0) print(art, 17, 13, .45f, at(W - 10.6f, 36));
+            print(art2, 17, 13, .45f, at(W - 10.6f, 36));
+            if (!large || ((!logo || logo->box.w > 0) && (!name || name->box.w > 0) && (!art || art->box.w > 0))) break;
+        }
+    }
+    has_name = (name && name->box.w > 0) || !lost_name_;
+    has_logo_ = true;
+    touchable(v, {l, rr, s, t});
     return true;
 }
 
@@ -1138,9 +2174,20 @@ void Face::logos(const std::vector<SDL_FRect>& holes) {
     lines_ = {};
     if (want_.buttons) {
         for (Part p : {Part::Left, Part::Right, Part::Small, Part::Tiny}) if (auto* g = get(p); g && g->box.w > 0) {
+            if (tight_) {
+                const auto add = [&](const Atom& a, const gw::RectF& b) { taken.push_back({a.box.x + (b.x - a.cut.x) * g->k * a.zoom, a.box.y + (b.y - a.cut.y) * g->k * a.zoom, b.w * g->k * a.zoom, b.h * g->k * a.zoom}); };
+                for (auto& a : g->atoms) {
+                    if (a.turn != 0) taken.push_back(a.box);
+                    else if (!a.bits.empty()) for (auto& b : a.bits) taken.push_back({a.box.x + b.x * a.box.w, a.box.y + b.y * a.box.h, b.w * a.box.w, b.h * a.box.h});
+                    else if (a.gap > 0) { add(a, a.own); add(a, a.below); }
+                    else add(a, a.seen);
+                }
+                continue;
+            }
             if (family && (p > Part::Right || family->left.w > 0)) {
                 if (p > Part::Right) taken.push_back(g->box);
                 else for (auto& b : solid(p == Part::Left)) taken.push_back(b);
+                for (auto& b : beside(*g)) taken.push_back(b);
                 continue;
             }
             for (auto& a : g->atoms) {
@@ -1194,7 +2241,7 @@ void Face::logos(const std::vector<SDL_FRect>& holes) {
                 const SDL_FRect b{x - w / 2, y - h / 2, w, h};
                 const float score = std::hypot((x - wx) * 1.5f, y - wy);
                 if (score >= best || b.x < A.x + 2 * mm || b.x + w > A.x + A.w - 2 * mm || b.y < A.y + 2 * mm || b.y + h > A.y + A.h - 1.8f * mm) return;
-                if (std::any_of(taken.begin(), taken.end(), [&](const SDL_FRect& o) { return meet(b, o, (name ? 1 : logo ? 1.3f : 2) * mm); }) || std::any_of(on.begin(), on.end(), [&](const SDL_FRect& f) { if (second) return b.x < f.x + mm || b.y < f.y + mm || b.x + w > f.x + f.w - mm || b.y + h > f.y + f.h - mm; return meet(b, second_ & fTop ? SDL_FRect{A.x, f.y, A.w, f.h} : f, (second_ & fTop ? 3.2f : 1) * mm); })) return;
+                if (std::any_of(taken.begin(), taken.end(), [&](const SDL_FRect& o) { return meet(b, o, (name ? 1 : logo ? 1.3f : 2) * mm); }) || std::any_of(on.begin(), on.end(), [&](const SDL_FRect& f) { if (second_ & fBottom && (logo || g->flags & fHard)) return b.y < f.y + mm && b.y + h > f.y - mm; /* a plate: on one or the other */ if (second) return b.x < f.x + mm || b.y < f.y + mm || b.x + w > f.x + f.w - mm || b.y + h > f.y + f.h - mm; return meet(b, second_ & fTop ? SDL_FRect{A.x, f.y, A.w, f.h} : f, (second_ & fTop ? 3.2f : 1) * mm); })) return;
                 best = score; bx = b.x; by = b.y;
             };
             for (float y = A.y; y < A.y + A.h; y += .4f * mm) {
@@ -1240,7 +2287,7 @@ void Face::logos(const std::vector<SDL_FRect>& holes) {
     float most = 0, fn = 0, fl = 0;
     if (family) {
         if (get(Part::Name)) for (float a : sizes_n) if (a >= least_ && fit(Part::Name, a)) { has_name = true; break; }
-        if (get(Part::Logo) && (has_name || !strict_)) for (float b : sizes_l) if (b > .6f && fit(Part::Logo, b)) { has_logo_ = true; break; }
+        if (get(Part::Logo) && (has_name || !strict_)) for (float b : sizes_l) if ((b > .6f || tight_) && fit(Part::Logo, b)) { has_logo_ = true; break; }
         for (Part p : {Part::Art, Part::Art2}) if (get(p) && has_name) for (const float a : {1.f, .88f, .76f, .66f, .56f}) if (fit(p, a)) break;
         return;
     }
@@ -1257,6 +2304,17 @@ void Face::logos(const std::vector<SDL_FRect>& holes) {
         if (get(Part::Logo)) { get(Part::Logo)->box = {}; for (float b : sizes_l) if (fit(Part::Logo, b)) { has_logo_ = true; break; } }
     }
     for (Part p : {Part::Art, Part::Art2}) if (get(p)) for (const float a : {1.f, .88f, .76f, .66f, .56f}) if (fit(p, a)) break;
+}
+
+bool Face::plain(GameView& v, Color (&out)[2]) {
+    if (!load(nullptr, v)) return false;
+    groups_ = columns_;
+    std::vector<uint8_t> px;
+    const float k = 45 / (v.unit_box()->w * .07f); // coarse is enough
+    if (!surface(nullptr, v, int(Part::Base), k, 8, 8, px, out[0])) return false;
+    const auto s = groups_.find(int(Part::Second));
+    if (s == groups_.end() || !(s->second.flags & fBottom) || !surface(nullptr, v, int(Part::Second), k, 8, 8, px, out[1])) out[1] = out[0]; // see flip_
+    return true;
 }
 
 // A clean piece of the unit's surface without end: random overlapping patches of the cleanest spot, which keep its grain but never repeat.
@@ -1349,7 +2407,7 @@ bool Face::paint(SDL_Renderer* r, GameView& v, const std::vector<SDL_FRect>& hol
     if ((!plates_.empty() || !fields_.empty()) && surface(r, v, int(Part::Second), k, W, H, other, mean2)) {
         std::vector<SDL_FPoint> poly;
         const float round = second_ & (fEach | fRow) ? 1.6f * mm : 4 * mm;
-        if (second_ & fTop && !hinge_) { // as on both halves of the unit, put together
+        if (second_ & fTop && (!hinge_ || !fields_.empty())) { // as on both halves of the unit, put together
             const auto& f = fields_[0];
             const float strip = (sign_.w > 0 ? sign_.y + sign_.h - A.y : 9 * mm) + 2 * mm, deep = std::max(strip, f.h + 2.2f * mm), slant = std::max(0.f, deep - strip) * .5f;
             const float x0 = f.x - A.x - 3 * mm, x1 = f.x + f.w - A.x + 3 * mm;
@@ -1452,7 +2510,26 @@ bool Face::paint(SDL_Renderer* r, GameView& v, const std::vector<SDL_FRect>& hol
                 const auto m = matte(big, W2, H2, Ground(big, W2, H2, a.flags & fFlat), .9f * mm * fine);
                 for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float sum = 0; for (int e = 0; e < fine; e++) for (int f = 0; f < fine; f++) sum += m[size_t(y * fine + e) * W2 + x * fine + f]; alpha[size_t(y) * w + x] = sum / float(fine * fine); }
             }
-            const float soft = 1.6f * mm;
+            // Drawn small, a thing can come so close to the edge of its cut that it is taken for something that goes on beyond it. A larger picture tells
+            if (!band && !(a.flags & fKeep) && std::min({(a.seen.x - a.cut.x) / a.cut.w * w, (a.cut.x + a.cut.w - a.seen.x - a.seen.w) / a.cut.w * w, (a.seen.y - a.cut.y) / a.cut.h * h, (a.cut.y + a.cut.h - a.seen.y - a.seen.h) / a.cut.h * h}) < 5) {
+                const float more = std::max(840.f / std::max(w, h), 1.5f);
+                const int w2 = int(w * more), h2 = int(h * more);
+                const auto big = pull(r, v, a, w2, h2);
+                if (big.empty()) return false;
+                const auto on2 = middles(all, a.cut, w2, h2);
+                const auto m = matte(big, w2, h2, Ground(big, w2, h2, a.flags & fFlat), (a.flags & fFine ? .4f : .9f) * mm * more, nullptr, a.flags & fOnly ? &on2 : nullptr);
+                std::vector<float> whole(size_t(w) * h);
+                size_t is = 0, gone = 0;
+                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                    float sum = 0; int n = 0;
+                    for (int yy = int(y * more); yy < std::min(h2, int((y + 1) * more)); yy++) for (int xx = int(x * more); xx < std::min(w2, int((x + 1) * more)); xx++) { sum += m[size_t(yy) * w2 + xx]; n++; }
+                    const float q = n ? sum / float(n) : 0;
+                    whole[size_t(y) * w + x] = q;
+                    if (q > .95f) { is++; gone += alpha[size_t(y) * w + x] < .15f; }
+                }
+                if (float(gone) > is * .15f) for (size_t i = 0; i < whole.size(); i++) alpha[i] = std::max(alpha[i], whole[i]);
+            }
+            const float soft = (want_.size ? .35f : 1.6f) * mm;
             for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
                 if (X + x < 0 || Y + y < 0 || X + x >= W || Y + y >= H) continue;
                 const uint8_t* p = &px[(size_t(y) * w + x) * 4];
@@ -1736,18 +2813,18 @@ struct In {
 
 std::string Face::facts() const {
     Out o;
-    o.put(want_.area); o.put(want_.mm); o.put(want_.buttons); o.put(want_.sides); o.put(has_name); o.put(base_); o.put(menu);
-    o.list(hits); o.list(sizes); o.list(press_);
+    o.put(want_.area); o.put(want_.mm); o.put(want_.buttons); o.put(want_.sides); o.put(has_name); o.put(base_); o.put(menu); o.put(sign_);
+    o.list(hits); o.list(sizes); o.list(bodies); o.list(press_);
     o.put(uint32_t(downs_.size()));
     for (auto& d : downs_) { o.put(d.input); o.put(d.box); o.put(d.px.w); o.put(d.px.h); o.put(std::string(d.px.px.begin(), d.px.px.end())); }
-    o.put(spots()); o.put(family()); o.put(left_out());
+    o.put(spots()); o.put(drawn()); o.put(family()); o.put(left_out());
     return std::move(o.s);
 }
 
 bool Face::from_facts(const std::string& s, std::shared_ptr<Flat> picture) {
     In i{s};
-    i.get(want_.area); i.get(want_.mm); i.get(want_.buttons); i.get(want_.sides); i.get(has_name); i.get(base_); i.get(menu);
-    i.list(hits); i.list(sizes); i.list(press_);
+    i.get(want_.area); i.get(want_.mm); i.get(want_.buttons); i.get(want_.sides); i.get(has_name); i.get(base_); i.get(menu); i.get(sign_);
+    i.list(hits); i.list(sizes); i.list(bodies); i.list(press_);
     uint32_t n = 0;
     i.get(n);
     for (uint32_t k = 0; i.good && k < n && n < 100; k++) {
@@ -1758,7 +2835,7 @@ bool Face::from_facts(const std::string& s, std::shared_ptr<Flat> picture) {
         i.good &= d.px.w > 0 && d.px.h > 0 && d.px.px.size() == size_t(d.px.w) * size_t(d.px.h) * 4;
         downs_.push_back(std::move(d));
     }
-    i.get(spots_); i.get(family_name_); i.get(left_);
+    i.get(spots_); i.get(drawn_); i.get(family_name_); i.get(left_);
     pixels_ = std::move(picture);
     return i.good && i.at == s.size() && pixels_ && pixels_->w == int(want_.area.w) && pixels_->h == int(want_.area.h);
 }

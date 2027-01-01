@@ -14,8 +14,8 @@ static constexpr int kTrigL = axis_source(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true), 
 
 // Calm colours, light and dark: blue, red, gold, green, violet, brown. White on them can be read.
 static constexpr Color kColours[2][6] = {{{63, 106, 138}, {168, 72, 63}, {152, 111, 36}, {76, 126, 113}, {118, 92, 142}, {128, 100, 78}}, {{79, 126, 159}, {184, 87, 77}, {168, 126, 50}, {86, 140, 126}, {138, 112, 164}, {146, 118, 94}}};
-constexpr int kQuiet = 99; // Game A, Game B and Time: the same colour as the app's own buttons
-struct Look { Color body, edge, off, off_ink, stick, quiet; };
+constexpr int kQuiet = kGuideQuiet;
+using Look = GuideLook;
 static constexpr Look kLooks[2] = {{{225, 228, 217}, {180, 185, 168}, {195, 200, 184}, {138, 144, 127}, {205, 209, 195}, {107, 113, 99}}, {{44, 47, 41}, {69, 74, 64}, {59, 63, 55}, {126, 132, 117}, {55, 59, 51}, {118, 124, 109}}};
 static bool dark() { return theme.back.g < 128; }
 static const Look& look() { return kLooks[dark()]; }
@@ -32,41 +32,55 @@ static int colour_of(int slot) {
     }
 }
 
-Helper helper_for(const gw::GameInfo& g, const Controls& c, SDL_Gamepad* pad, bool back_key) {
-    Helper h;
-    const auto bound = c.all(g, kPad);
-    std::vector<int> slots, ways;
-    bool more = false; // something to press besides directions
-    for (int s : slots_of(g)) {
-        if (s >= 200) continue; // both controllers are alike
-        slots.push_back(s);
-        const Action a = Action(s % 100);
-        const std::string n = slot_name(g, s);
-        const bool way = (a == Action::Up && n == "Up") || (a == Action::Down && n == "Down") || (a == Action::Left && n == "Left") || (a == Action::Right && n == "Right");
-        if (way) ways.push_back(s);
-        else if (a != Action::GameA && a != Action::GameB && a != Action::Time && a != Action::Alarm && a != Action::Acl) more = true;
-    }
-    const bool one = ways.size() > 2 || (ways.size() == 2 && more); // one control for one thumb; otherwise a button for each
-    std::string group = ways.size() > 2 ? "Move" : "";
-    if (ways.size() == 2) group = slot_name(g, ways[0]) + " / " + slot_name(g, ways[1]);
-    for (int s : slots) {
-        const auto b = bound.find(s >= 100 ? s % 100 : s);
-        if (b == bound.end()) continue;
-        const bool way = one && std::count(ways.begin(), ways.end(), s);
-        for (int src : b->second) h.uses[src] = {way ? 0 : colour_of(s), slot_name(g, s), way ? group : ""};
+// What each source does in this game, and its colour. slots: the game's own; bound: with their sources; players: two at once, each with their own.
+std::map<int, Helper::Use> guide_uses(const gw::GameInfo& g, const std::vector<int>& slots, const std::map<int, std::vector<int>>& bound, bool players) {
+    std::map<int, Helper::Use> uses;
+    const auto called = [&](int s) { return (players && s >= 100 && s < 300 ? "Player " + std::to_string(s / 100) + ": " : std::string()) + slot_name(g, s); };
+    for (int player = 0; player < 3; player++) {
+        std::vector<int> mine, ways;
+        bool more = false; // something to press besides directions
+        for (int s : slots) {
+            if (s / 100 != player) continue;
+            mine.push_back(s);
+            const Action a = Action(s % 100);
+            const std::string n = slot_name(g, s);
+            const bool way = (a == Action::Up && n == "Up") || (a == Action::Down && n == "Down") || (a == Action::Left && n == "Left") || (a == Action::Right && n == "Right");
+            if (way) ways.push_back(s);
+            else if (a != Action::GameA && a != Action::GameB && a != Action::Time && a != Action::Alarm && a != Action::Acl) more = true;
+        }
+        const bool one = ways.size() > 2 || (ways.size() == 2 && more); // one control for one thumb; otherwise a button for each
+        std::string group = ways.size() > 2 ? "Move" : "";
+        if (ways.size() == 2) group = slot_name(g, ways[0]) + " / " + slot_name(g, ways[1]);
+        if (players && player && !group.empty()) group = "Player " + std::to_string(player) + ": " + group;
+        for (int s : mine) {
+            const auto b = bound.find(s);
+            if (b == bound.end()) continue;
+            const bool way = one && std::count(ways.begin(), ways.end(), s);
+            for (int src : b->second) uses[src] = {way ? 0 : colour_of(s), called(s), way ? group : ""};
+        }
     }
     // Different things never share a colour within a game
     std::map<std::string, int> mine;
     std::set<int> taken;
-    for (const bool groups : {true, false}) for (int s : slots) for (auto& [src, u] : h.uses) { // the directions keep theirs
+    for (const bool groups : {true, false}) for (int s : slots) for (auto& [src, u] : uses) { // the directions keep theirs
         const std::string n = u.group.empty() ? u.text : u.group;
-        if (groups == u.group.empty() || u.text != slot_name(g, s) || mine.count(n)) continue;
+        if (groups == u.group.empty() || u.text != called(s) || mine.count(n)) continue;
         int c = u.colour;
         if (c != kQuiet) for (int i = 0; taken.count(c) && i < 6; i++) if (!taken.count(i)) c = i;
         mine[n] = c;
         if (c != kQuiet) taken.insert(c);
     }
-    for (auto& [src, u] : h.uses) u.colour = mine[u.group.empty() ? u.text : u.group];
+    for (auto& [src, u] : uses) u.colour = mine[u.group.empty() ? u.text : u.group];
+    return uses;
+}
+
+Helper helper_for(const gw::GameInfo& g, const Controls& c, SDL_Gamepad* pad, bool back_key) {
+    Helper h;
+    const auto bound = c.all(g, kPad);
+    std::vector<int> slots;
+    std::map<int, std::vector<int>> mine; // both controllers are alike
+    for (int s : slots_of(g)) if (s < 200) { slots.push_back(s); if (const auto b = bound.find(s % 100); b != bound.end()) mine[s] = b->second; }
+    h.uses = guide_uses(g, slots, mine, false);
     for (int s : {kSlotMenu, kSlotLayout, kSlotSwap}) if (const auto b = bound.find(s); b != bound.end() && !(s == kSlotMenu && back_key)) for (int src : b->second) h.uses[src] = {-1, slot_name(g, s), ""};
     for (int s : {kSlotMenu, kSlotLayout, kSlotSwap}) {
         const auto b = bound.find(s);
@@ -226,6 +240,8 @@ static Color shade(int colour, bool down) {
     if (down) for (uint8_t* v : {&c.r, &c.g, &c.b}) *v = uint8_t(*v + (255 - *v) * .6f);
     return c;
 }
+Color guide_colour(int colour, bool down) { return shade(colour, down); }
+const GuideLook& guide_look() { return look(); }
 
 // A letter, or one of the four shapes, around a middle
 static void letter(Pen& pen, const std::string& l, float x, float y, float size, Color c, Color under) {

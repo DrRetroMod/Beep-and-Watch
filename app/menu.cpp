@@ -11,7 +11,7 @@ using gw::Action;
 // Units with two screens side by side are treated like those with one when there are two displays: their picture runs
 // from one screen to the other, which displays above each other would tear apart.
 App::Layout PlayScreen::usual_layout() const {
-    return a_.usual_for(kind_now());
+    return a_.usual[kind_now()];
 }
 
 App::Layout PlayScreen::chosen_layout() const {
@@ -19,11 +19,34 @@ App::Layout PlayScreen::chosen_layout() const {
     return own != a_.layouts.end() ? own->second : usual_layout();
 }
 
+App::Layout PlayScreen::pair_layout() const {
+    const auto own = a_.layouts.find(std::string(game_.info->id) + "/" + std::to_string(pair_kind()));
+    return own != a_.layouts.end() ? own->second : a_.usual[pair_kind()];
+}
+
+void PlayScreen::choose_below(App::Below b) {
+    const int k = pair_kind();
+    const auto l = App::with_below(k, pair_layout(), b);
+    const std::string key = std::string(game_.info->id) + "/" + std::to_string(k);
+    if (l == a_.usual[k]) a_.layouts.erase(key); else a_.layouts[key] = l;
+    release_all();
+    a_.save_settings();
+    menu_.note = game_.art.empty() && b == App::Below::Device ? "No artwork of this device" : "";
+    changed();
+}
+
 Screens PlayScreen::screens() {
-    return {kind_now(), game_.info->screen_count, a_.swapped(kind_now()), chosen_layout(), [this](const App::Layout& l) {
+    Screens p{kind_now(), game_.info->screen_count, a_.swapped(kind_now()), chosen_layout(), [this](const App::Layout& l) {
         set_layout(l);
         menu_.note = game_.art.empty() && (l.device || l.around || (kind_now() < 2 && l.beside == App::Beside::Device)) ? "No artwork of this device" : "";
-    }, kind_now() != 2 || !touch_now(false)};
+    }};
+    p.framed = kind_now() != 2 || !touch_now(false);
+    p.across = pair_kind() == 0;
+    p.wide = a_.window_w > a_.window_h;
+    p.size = sideways_size(p.now);
+    p.sizes = p.size > 0 && two_ < 2 && p.wide && !p.framed;
+    if (a_.two()) { p.pair = pair_kind(); p.other = pair_layout(); p.choose = [this](App::Below b) { choose_below(b); }; }
+    return p;
 }
 
 void PlayScreen::set_layout(const App::Layout& l) {
@@ -168,11 +191,18 @@ std::vector<Row> PlayScreen::menu_rows() {
         std::vector<Row> more;
         if (v_ && !game_.art.empty()) if (const auto v = views(); !v.ready || v.order.size() > 1 || (v.now < 0 && !v.order.empty()) || menu_.list.on == "Artwork version") // it stays while it is the chosen row: the next press must not land on "Use for all"
             more.push_back({Icon::Picture, "Artwork version", v.ready ? v.name : "Loading...", [this](int way) { change_view(way); }, Row::Turn, "", {}});
+        if (has_own_labels(*game_.info) && !game_.art.empty()) more.push_back({Icon::Hints, "Button labels", a_.own_labels.count(game_.info->id) ? "Japanese" : "English", [this](int) {
+            if (!a_.own_labels.erase(game_.info->id)) a_.own_labels.insert(game_.info->id);
+            if (auto* e = a_.entry(game_.info->id)) e->thumb_checked = false; // the library shows it as well
+            a_.save_settings();
+            changed();
+        }, Row::Turn, "", {}});
         const auto p = screens();
         screens_rows(a_, r, p, &p, touch_rows(a_, p, look_now().touch[l.device]), [this] { swap_screens(); note_time_ = 0; }, more);
         r.push_back({Icon::Check, "Use for all games", "", [=](int) {
             a_.set_usual(k, chosen_layout());
             a_.layouts.erase(layout_key());
+            if (k > 1 && a_.two()) { a_.set_usual(pair_kind(), pair_layout()); a_.layouts.erase(std::string(game_.info->id) + "/" + std::to_string(pair_kind())); }
             a_.save_settings();
             const int own = a_.own_layouts();
             menu_.note = own == 0 ? "Now used for all games" : own == 1 ? "1 game keeps its own" : std::to_string(own) + " games keep their own";
@@ -187,7 +217,7 @@ std::vector<Row> PlayScreen::menu_rows() {
         if (!rom_note_.empty()) r.push_back({Icon::File, "Game file warning", "Different version", [this](int) { a_.open_panel({"About this game's files", {rom_note_ + "."}, {{"Close", [] {}}}, 0}); changed(); }, Row::Open, own, {}});
         r.push_back(theme_row(a_));
         r.push_back(volume_row(a_));
-        if (a_.helper_pad()) { r.push_back(helper_row(a_)); if (a_.at_start != App::AtStart::Never) r.push_back(helper_shuts_row(a_)); }
+        if (a_.guide_there()) { r.push_back(helper_row(a_)); if (a_.at_start != App::AtStart::Never) r.push_back(helper_shuts_row(a_)); }
         r.push_back({Icon::Back, "Back", "", [this](int) { menu_back(); }, Row::Do, "", {}});
         break;
     }
@@ -323,15 +353,86 @@ void PlayScreen::menu_button(float alpha) {
     if (hot && a_.clicked) { a_.clicked = false; menu_open(); }
 }
 
+void PlayScreen::seen_lcd(const GameView& v, int screen, SDL_FRect box) {
+    const auto o = v.opening(screen).box, all = v.lcd_bounds(screen);
+    const float k = box.w / o.w, t = box.h / o.h;
+    lcd_at_.push_back({screen, {box.x + (all.x - o.x) * k, box.y + (all.y - o.y) * t, all.w * k, all.h * t}});
+}
+
+void PlayScreen::seen(const GameView& v, const gw::RectF& r, SDL_FRect box, bool buttons) {
+    const float k = std::min(box.w / r.w, box.h / r.h), ox = box.x + (box.w - r.w * k) / 2 - r.x * k, oy = box.y + (box.h - r.h * k) / 2 - r.y * k;
+    const SDL_FRect to{box.x + (box.w - r.w * k) / 2, box.y + (box.h - r.h * k) / 2, r.w * k, r.h * k};
+    const auto at = [&](const gw::RectF& b) { return SDL_FRect{ox + b.x * k, oy + b.y * k, b.w * k, b.h * k}; };
+    unit_at_.push_back(to);
+    for (int i = 0; i < game_.info->screen_count; i++) if (const auto b = at(v.lcd_bounds(i)); SDL_HasRectIntersectionFloat(&b, &to)) lcd_at_.push_back({i, b});
+    if (buttons) for (auto& h : v.places()) on_unit_.push_back(at({h.box.x, h.box.y, h.box.w, h.box.h}));
+}
+
+// The top left corner, or the closest place to it where the button covers no character, no button of the unit and not the camera.
+// It lies beside the picture rather than on it.
+SDL_FRect PlayScreen::free_corner(SDL_FRect& touch) const {
+    const float s = a_.s, w = 40 * s, h = 36 * s, reach = 48 * s;
+    const bool window = !a_.dual();
+    const float edge = std::max(10 * s, window ? a_.corner * .3f : 0.f), step = 4 * s;
+    std::vector<SDL_FRect> hard = on_unit_, signs;
+    if (window) hard.insert(hard.end(), a_.cuts.begin(), a_.cuts.end());
+    for (auto& [i, b] : lcd_at_) if (size_t(i) < base_->data->panels.size()) {
+        const auto& p = *base_->data->panels[size_t(i)];
+        const float kx = b.w / p.width(), ky = b.h / p.height();
+        for (auto& r : p.places()) signs.push_back({b.x + r.x0 * kx, b.y + r.y0 * ky, (r.x1 - r.x0) * kx, (r.y1 - r.y0) * ky});
+    }
+    const auto hand = [&](const SDL_FRect& b) {
+        const float tw = std::max(reach, b.w), th = std::max(reach, b.h);
+        return SDL_FRect{std::clamp(b.x + (b.w - tw) / 2, 0.f, std::max(0.f, a_.w - tw)), std::clamp(b.y + (b.h - th) / 2, 0.f, std::max(0.f, a_.h - th)), tw, th};
+    };
+    const auto on = [](const SDL_FRect& b, const std::vector<SDL_FRect>& all) {
+        float sum = 0;
+        for (auto& o : all) if (SDL_FRect c; SDL_GetRectIntersectionFloat(&b, &o, &c)) sum += c.w * c.h;
+        return sum / (b.w * b.h);
+    };
+    std::vector<SDL_FRect> lcds;
+    for (auto& l : lcd_at_) lcds.push_back(l.second);
+    SDL_FRect best{edge, edge, w, h};
+    float least = 1e18f;
+    for (float y = edge; y + h + edge <= a_.h; y += step) for (float x = edge; x + w + edge <= a_.w; x += step) {
+        const SDL_FRect b{std::round(x), std::round(y), w, h};
+        float cost = std::hypot(x - edge, y - edge) / s;
+        if (cost >= least) break; // further to the right it only gets more
+        const SDL_FRect t = hand(b);
+        if (const float c = on(t, hard); c > 0) cost += 1e5f * (1 + c);
+        if (const float c = on(b, unit_at_); c > 0) cost += 60 * c; // on the unit there is no better place than its corner
+        if (const float c = on(b, lcds); c > 0) cost += 2e3f * c;
+        if (cost < least) if (const float c = on(b, signs); c > 0) cost += 1e4f * (1 + c);
+        if (cost < least) least = cost, best = b;
+    }
+    touch = hand(best);
+    return best;
+}
+
+void PlayScreen::menu_corner(int display) {
+    if (display != menu_display() || pad_menu_on_ == display || !base_) return;
+    auto& at = corner_at_[display];
+    std::string key = std::to_string(a_.w) + "x" + std::to_string(a_.h) + " " + std::to_string(a_.s) + " " + std::to_string(a_.corner);
+    const auto add = [&](const SDL_FRect& b) { for (float f : {b.x, b.y, b.w, b.h}) key += " " + std::to_string(int(f)); };
+    for (auto& c : a_.cuts) add(c);
+    for (auto& [i, b] : lcd_at_) { key += "l" + std::to_string(i); add(b); }
+    for (auto* l : {&on_unit_, &unit_at_}) { key += "u"; for (auto& b : *l) add(b); }
+    if (key != at.key) { at.box = free_corner(at.touch); at.key = key; }
+    menu_spots_.push_back({display, at.touch});
+    const float s = a_.s, line = std::max(1.f, 1.4f * s);
+    const bool dark = display == 1 && a_.dual() && below() == App::Below::Black; // nothing else is lit there
+    const Color back{20, 22, 20, 150}, ink{240, 243, 234, uint8_t(dark ? 100 : 225)}, rim{240, 243, 234, uint8_t(dark ? 45 : 110)}; // the same on every ground
+    const auto& b = at.box;
+    a_.g->round(b, 10 * s, rim);
+    a_.g->round({b.x + line, b.y + line, b.w - 2 * line, b.h - 2 * line}, 10 * s - line, back);
+    for (int i : {-1, 0, 1}) a_.g->round({b.x + b.w / 2 - 9 * s, b.y + b.h / 2 + i * 6 * s - s, 18 * s, 2 * s}, s, ink);
+}
+
 // --- the names of the buttons ------------------------------------------------
 
 bool PlayScreen::guide_shown() const {
     if (split() && !layout().device) { // with a controller the lower half is as on the unit
-#ifdef GW_MOBILE
-        return false;
-#else
         if (shown_.pad) return false;
-#endif
     }
     return (kind() >= 2 || split() || unit_below()) && shown_.names;
 }
@@ -386,7 +487,8 @@ std::vector<PlayScreen::Hint> PlayScreen::hints() const {
 
 float PlayScreen::names_dpi() const {
     if (a_.second.w <= 0) return 0;
-    return kind() >= 2 || swapped() ? a_.second.main_dpi : a_.second.dpi;
+    if (kind() >= 2) return a_.dual() && swapped() ? a_.second.dpi : a_.second.main_dpi;
+    return swapped() ? a_.second.main_dpi : a_.second.dpi;
 }
 
 // As few rows as possible, and those about equally long.

@@ -1,0 +1,72 @@
+{
+  "name": "Beep & Watch",
+  "subtitle": "Emulator for Game & Watch handhelds",
+  "description": "Beep & Watch for iPhone and iPad. New versions appear here as they are released.",
+  "iconURL": "https://raw.githubusercontent.com/DrRetroMod/Beep-and-Watch/main/altstore/icon.png",
+  "website": "https://github.com/DrRetroMod/Beep-and-Watch",
+  "tintColor": "#BE2430",
+  "featuredApps": [
+    "app.beepwatch"
+  ],
+  "apps": [
+    {
+      "name": "Beep & Watch",
+      "bundleIdentifier": "app.beepwatch",
+      "developerName": "DrRetroMod",
+      "subtitle": "Emulator for Game & Watch handhelds",
+      "localizedDescription": "Plays Game & Watch handhelds from 1980 to 1991 by emulating the chip inside them, so they look, sound and keep time as the real units did.\n\n- 56 games checked\n- Touch buttons made from your own artwork of each device\n- Upright and sideways, with controllers and keyboards too\n\nNo games or artwork are included. You need your own MAME-format game zips, and artwork zips for the full look.\n\nThis is a beta, and the iPhone and iPad version is the least tested. Please report problems on GitHub.\n\nNot connected to or approved by Nintendo.",
+      "iconURL": "https://raw.githubusercontent.com/DrRetroMod/Beep-and-Watch/main/altstore/icon.png",
+      "tintColor": "#BE2430",
+      "category": "games",
+      "screenshots": [
+        {
+          "imageURL": "https://raw.githubusercontent.com/DrRetroMod/Beep-and-Watch/main/altstore/dkong.jpg",
+          "width": 786,
+          "height": 1704
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DrRetroMod/Beep-and-Watch/main/altstore/octopus.jpg",
+          "width": 786,
+          "height": 1704
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DrRetroMod/Beep-and-Watch/main/altstore/zelda.jpg",
+          "width": 786,
+          "height": 1704
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DrRetroMod/Beep-and-Watch/main/altstore/octopus-sideways.jpg",
+          "width": 1704,
+          "height": 786
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DrRetroMod/Beep-and-Watch/main/altstore/dkjr-sideways.jpg",
+          "width": 1704,
+          "height": 786
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/DrRetroMod/Beep-and-Watch/main/altstore/dkong-sideways.jpg",
+          "width": 1704,
+          "height": 786
+        }
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "0.1.0",
+          "marketingVersion": "0.1.0 beta",
+          "date": "2027-01-01",
+          "localizedDescription": "First public beta: a guided first start, two sizes for games held sideways, clearer touch buttons and English labels for Judge.",
+          "downloadURL": "https://github.com/DrRetroMod/Beep-and-Watch/releases/download/v0.1.0-beta/BeepWatch-0.1.0-beta-ios.ipa",
+          "size": 2172215,
+          "minOSVersion": "15.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}

@@ -44,8 +44,11 @@ void second_sizes(const DisplayInfo& own, const DisplayInfo& other, const std::s
     std::lock_guard<std::mutex> l(g_m);
     g_info.main_dpi = real_dpi(own, model);
     g_info.dpi = real_dpi(other, model);
+    g_info.there_w = int(other.w);
+    g_info.there_h = int(other.h);
     g_info.generation++;
 }
+void second_gone() { std::lock_guard<std::mutex> l(g_m); g_info.there_w = g_info.there_h = 0; g_info.generation++; }
 void second_fake(int w, int h, float scale, float dpi, float main_dpi) { std::lock_guard<std::mutex> l(g_m); g_info.dpi = dpi; g_info.main_dpi = main_dpi; g_info.w = w; g_info.h = h; g_info.scale = scale; g_info.generation++; }
 void second_fake_touch(Touch t) { if (!t.at) t.at = SDL_GetTicksNS(); std::lock_guard<std::mutex> l(g_m); g_touches.push_back(t); }
 bool second_fake_save(const std::string& png) {

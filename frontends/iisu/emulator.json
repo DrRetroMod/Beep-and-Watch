@@ -1,0 +1,14 @@
+{
+  "id": "BEEPWATCH",
+  "name": "Beep & Watch (Standalone)",
+  "routeType": "path",
+  "commands": [
+    {
+      "description": "Beep & Watch",
+      "command": "app.beepwatch/.GwActivity -e rom %ROM%"
+    }
+  ],
+  "packages": [
+    "app.beepwatch"
+  ]
+}

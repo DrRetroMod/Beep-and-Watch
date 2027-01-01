@@ -34,6 +34,7 @@ public:
     int width() const { return w_; }
     int height() const { return h_; }
     const uint8_t* pixels() const { return out_.data(); } // opaque RGBA
+    std::vector<Rect> places() const { std::vector<Rect> r; for (auto& s : segs_) r.push_back(s.box); return r; } // of all segments, in pixels
     int segment_count() const { return int(segs_.size()); }
     int lit_count() const;
 

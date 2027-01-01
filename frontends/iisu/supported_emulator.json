@@ -1,0 +1,6 @@
+{
+  "name": "BEEPWATCH",
+  "packages": [
+    "app.beepwatch"
+  ]
+}

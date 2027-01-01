@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<!-- Where ES-DE finds Beep & Watch. Goes into ES-DE/custom_systems -->
+<ruleList>
+    <emulator name="BEEPWATCH">
+        <!-- Nintendo Game & Watch emulator Beep & Watch -->
+        <rule type="androidpackage">
+            <entry>app.beepwatch/.GwActivity</entry>
+        </rule>
+    </emulator>
+</ruleList>

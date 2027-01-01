@@ -31,6 +31,7 @@ void LibraryScreen::event(const SDL_Event& e) {
         return;
     }
     if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) a_.last_pad = e.gbutton.which;
+    if (touring() != App::Tour::None) { tour_event(e); return; }
     if (edit_.open) {
         edit_.event(e);
         if (!edit_.open) a_.redraw();
@@ -118,27 +119,9 @@ void LibraryScreen::head_buttons(float right, float y) {
     if (a_.mode_button({b.x - 44 * s, y, 36 * s, 36 * s}, head_ == Head::Mode)) { a_.clicked = false; a_.toggle_mode(); }
 }
 
-void LibraryScreen::welcome() {
-    auto& g = *a_.g;
-    const float s = a_.s, cx = a_.w / 2, y = a_.h / 2 - 130 * s;
-    auto centre = [&](const std::string& t, float yy, float size, Color c, Weight w) { size *= std::min(1.f, (a_.w - 40 * s) / g.text_width(t, size, w)); g.text(t, cx - g.text_width(t, size, w) / 2, yy, size, c, w); };
-    centre("Add your games", y, 40 * s, theme.ink, Weight::SemiBold);
-    centre("Choose the folder that holds your MAME game zips and artwork zips.", y + 62 * s, 18 * s, theme.ink, Weight::Medium);
-    centre("Game files have names like gnw_ball.zip.", y + 88 * s, 18 * s, theme.soft, Weight::Medium);
-    centre("Subfolders are included. Your files are never changed.", y + 112 * s, 18 * s, theme.soft, Weight::Medium);
-    if (a_.button({cx - 90 * s, y + 150 * s, 180 * s, 44 * s}, "Choose folder", true)) open_folder_dialog(a_);
-#ifdef GW_IOS
-    centre("Or put them into the Beep & Watch folder in the Files app.", y + 208 * s, 15 * s, theme.soft, Weight::Medium);
-#endif
-#ifndef GW_MOBILE
-    centre("You can also drop a folder onto this window.", y + 208 * s, 15 * s, theme.soft, Weight::Medium);
-#endif
-    head_buttons(a_.w - 20 * s, 20 * s);
-    if (!a_.message.empty()) centre(a_.message, y + 240 * s, 16 * s, theme.alert, Weight::SemiBold);
-}
-
 bool LibraryScreen::tick(float dt) {
     a_.thumbs_tick(near_);
+    if (touring() != App::Tour::None) return tour_tick() || edit_.tick(dt) || (a_.dual() && a_.second_dirty);
     // The game highlighted for a moment is read already, so that it opens at once
     const auto list = visible();
     if (sel_ != sel_was_) by_mouse_ = by_finger_ = false;
@@ -159,6 +142,7 @@ bool LibraryScreen::tick(float dt) {
 
 void LibraryScreen::frame(float dt) {
     if (!a_.asks.empty()) open_ = edit_.open = false; // first say which game that artwork is for
+    if (touring() != App::Tour::None) { open_ = edit_.open = false; tour_frame(); return; }
     if (!open_ && !edit_.open) { library_frame(dt); if (open_) a_.redraw(); return; }
     const bool c = a_.clicked, p = a_.pressed;
     const float x = a_.mx, y = a_.my;
@@ -272,7 +256,7 @@ void LibraryScreen::library_frame(float dt) {
 
 void LibraryScreen::second_frame() {
     const auto list = visible();
-    Entry* e = list.empty() ? nullptr : &a_.games[list[std::clamp(sel_, 0, int(list.size()) - 1)]];
+    Entry* e = list.empty() || touring() != App::Tour::None ? nullptr : &a_.games[list[std::clamp(sel_, 0, int(list.size()) - 1)]];
     const SDL_JoystickID id = e && a_.asks.empty() ? a_.helper_pad() : 0;
     const Helper help = id ? helper_for(*e->info, a_.controls, SDL_GetGamepadFromID(id), a_.back_key) : Helper{};
     const std::string now = e ? help.key() + e->info->id + (e->thumb ? "+" : e->thumb_failed ? "!" : "-") + (a_.asks.empty() ? "" : "?") + e->error : "";

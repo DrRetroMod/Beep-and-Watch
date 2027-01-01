@@ -90,6 +90,7 @@ bool Face::arrange_rounds(SDL_Renderer* r, GameView& v, const Want& want, SDL_FR
     want_ = want;
     hits.clear();
     sizes.clear();
+    bodies.clear();
     plates_.clear();
     fields_.clear();
     rounds_.clear();
@@ -159,7 +160,38 @@ bool Face::arrange_rounds(SDL_Renderer* r, GameView& v, const Want& want, SDL_FR
         put(s, x1 - tw - 2 * mm - sw, y, h);
         return x1 - tw - 2 * mm - sw;
     };
-    if (want.sides) { // the game goes between them
+    if (want.between == Between::Alone && !want.two) { // these LCDs are very wide: at the top, and everything else below
+        const float frame = 1.1f * mm;
+        const auto full = want.lcds(A)[0];
+        const float room = A.w - 2 * (sign_.x + sign_.w + 1.4f * mm + frame - A.x), end = A.y + A.h - 1.6f * mm;
+        float d = 0, lw = 0, lh = 0;
+        for (d = std::min(38 * mm, A.w * .26f); d >= 22 * mm; d -= .5f * mm) { // not smaller than the thumbs need, but for the picture
+            const float k = std::min(room / full.w, (end - d - 1.2f * mm - 2 * frame - .4f * mm - A.y) / full.h);
+            if (k * full.w > lw && (d > 27 * mm || lw < room * .9f)) lw = k * full.w, lh = k * full.h;
+            if (lw >= room - 1 || (d <= 27 * mm && lw >= room * .9f)) break;
+        }
+        if (d < 22 * mm) d = 22 * mm;
+        float first = A.y + frame + .4f * mm;
+        const float below = sign_.y + sign_.h + 1.2f * mm + frame; // on a high display as wide as that, below the menu's button
+        if (const float k = std::min((A.w - 2 * frame - 1.2f * mm) / full.w, (end - d - 1.2f * mm - frame - below) / full.h); k * full.w > lw) lw = k * full.w, lh = k * full.h, first = below;
+        const float x = std::ceil((A.w - std::floor(lw)) / 2), spare = std::max(0.f, end - d - 1.2f * mm - frame - lh - first);
+        rest = {A.x + x, first + spare * .3f, A.w - 2 * x, lh + 1};
+        const float y = end - d - std::min(8 * mm, spare * .3f), under = rest.y + rest.h + frame, x0 = A.x + m + d + 2 * mm, x1 = A.x + A.w - m - d - 2 * mm;
+        if (x1 - x0 < 40 * mm || lw < A.w * .4f) return false;
+        auto& a = add(0, {A.x + m, y, d, d}, d / 2, true, false);
+        a.cs = std::min(26 * mm, d - 7 * mm);
+        a.c = {a.box.x + d / 2, y + d / 2};
+        auto& b = add(0, {A.x + A.w - m - d, y, d, d}, d / 2, false, true);
+        b.bs = std::min(15 * mm, d * .48f);
+        b.b = {b.box.x + d / 2, y + d / 2};
+        const float h = std::min(9.5f * mm, (y + d - under) * .36f), full_w = width(s, h) + 2 * mm + width(t, h * .62f), wide = std::min(x1 - x0, full_w), middle = A.x + A.w / 2;
+        const float ph = std::min(10 * mm, (y + d - under) * .36f), free = y + d - under - h - ph, top = under + free * .3f, low = top + h + free * .4f, pw = std::min(26 * mm, (x1 - x0) * .48f);
+        small(middle + wide / 2, top, h, wide);
+        const float nw = name ? std::min((x1 - x0) - pw - 4 * mm, width(*name, ph * .8f)) : 0, gap = name ? 5 * mm : 0, all = nw + gap + pw, x2 = middle - std::min(all, x1 - x0) / 2;
+        if (name) { const float q = nw / width(*name, 1); put(*name, x2, low + (ph - q) / 2, q); for (auto& n : name->atoms) n.flags = fHard; }
+        has_name = true;
+        pause({x2 + std::min(all, x1 - x0) - pw, low, pw, ph});
+    } else if (want.sides) { // the game goes between them
         const float w = std::min(36 * mm, A.w * .245f);
         if (w < 23 * mm || A.h < 44 * mm) return false;
         const float top = A.y + 10.5f * mm;
@@ -232,11 +264,13 @@ bool Face::arrange_rounds(SDL_Renderer* r, GameView& v, const Want& want, SDL_FR
             const float dx = a == gw::Action::Left ? -far : a == gw::Action::Right ? far : 0, dy = a == gw::Action::Up ? -far : a == gw::Action::Down ? far : 0;
             hits.push_back({{o.c.x + dx - size / 2, o.c.y + dy - size / 2, size, size}, input(a, o.player)});
             sizes.push_back({hits.back().input, o.cs / mm, 0});
+            bodies.push_back({hits.back().input, {o.c.x - o.cs / 2, o.c.y - o.cs / 2, o.cs, o.cs}, true});
         }
         if (!o.button) continue;
         const float size = o.small ? o.box.h : o.bs + 2.4f * mm;
         hits.push_back({o.small ? o.box : SDL_FRect{o.b.x - size / 2, o.b.y - size / 2, size, size}, input(gw::Action::Button1, o.player)});
         sizes.push_back({hits.back().input, o.bs / mm, 0, o.b});
+        bodies.push_back({hits.back().input, {o.b.x - o.bs / 2, o.b.y - o.bs / 2, o.bs, o.bs}, false});
     }
     for (auto* g : {&s, &t}) for (auto& h : v.places()) for (auto& a : g->atoms) {
         const float cx = h.box.x + h.box.w / 2, cy = h.box.y + h.box.h / 2;
@@ -248,6 +282,7 @@ bool Face::arrange_rounds(SDL_Renderer* r, GameView& v, const Want& want, SDL_FR
         to.y = g->box.y + (b.y + b.h / 2 - g->all.y) * g->k - to.h / 2;
         if (const float d = menu.x + menu.w + 1 - to.x; menu.w > 0 && d > 0 && to.y < menu.y + menu.h) { to.x += d; to.w -= d; } // the menu keeps its own
         hits.push_back({to, h.input, h.printed});
+        bodies.push_back({h.input, {to.x + (to.w - b.w * g->k) / 2, to.y + (to.h - b.h * g->k) / 2, b.w * g->k, b.h * g->k}, false});
         if (!tiny) sizes.push_back({h.input, b.w * g->k / mm, 0});
         break;
     }

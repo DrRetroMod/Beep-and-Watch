@@ -28,6 +28,7 @@ struct Halo {
 };
 
 enum class Weight { Medium, SemiBold };
+const unsigned char* font_data(Weight w); // the font file itself
 enum class Icon { None, Resume, Layout, Controls, Settings, Swap, Restart, Reset, Exit, Theme, Sun, Moon, Around, Lcd, Volume, OneScreen, TwoScreens, Displays, Upper, Lower, Touch, Style, Hints,
     Folder, Import, Launch, Clock, Bell, Search, About, Picture, Match, File, Check, Back, Plus, Minus, Left, Right };
 

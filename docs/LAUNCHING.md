@@ -2,6 +2,8 @@
 
 For makers of front ends and launchers, and for anyone who writes the entry for an emulator by hand.
 
+Ready-made entries for many front ends are in [frontends](../frontends/README.md).
+
 Beep & Watch has one way to be started with a game, and it is the usual one: hand it the game's file. It opens straight in that game, with the user's artwork, layout, controls and saved game. Closing the game goes back to where it was started from.
 
 ## Start a game

@@ -29,10 +29,10 @@ Away::~Away() { g_.reset(); if (r_) SDL_DestroyRenderer(r_); SDL_DestroySurface(
 
 namespace {
 constexpr uint64_t kMostKept = 60'000'000; // bytes, for all games together
-constexpr const char* kKind = "Beep & Watch surface 1";
+constexpr const char* kKind = "Beep & Watch surface 2";
 
 // All that decides how one looks, besides the wish itself: the artwork file and this version of the app
-std::string stamp_of(const std::string& art) { return std::string(GW_VERSION) + "|" + GW_LOOKS + "|" + file_stamp(art); }
+std::string stamp_of(const std::string& art, bool own) { return std::string(GW_VERSION) + "|" + GW_LOOKS + (own ? "|own|" : "|") + file_stamp(art); }
 
 std::string sum_of(const std::string& s) {
     uint64_t h = 1469598103934665603ull;
@@ -128,24 +128,28 @@ void write_made(const std::string& dir, const std::string& file, const std::stri
 // --- what is to be shown ---------------------------------------------------------
 
 int PlayScreen::kind_now() const {
-    const bool two = game_.info->layout == gw::Layout::Vertical;
-    return a_.dual() ? two : 2 + (game_.info->screen_count > 1);
+    const auto b = below();
+    // Nothing of ours is on the other display, or nothing at all, and this one has to have the buttons: as if it were the only one
+    const bool alone = b == App::Below::Apps || (b == App::Below::Black && a_.fingers() && !pair_layout().device);
+    return a_.dual() && !alone ? pair_kind() : 2 + (game_.info->screen_count > 1);
 }
 
 PlayScreen::Look PlayScreen::look_now() const {
     Look l;
     l.kind = kind_now();
     l.layout = shown_layout(chosen_layout());
-    l.swapped = a_.swapped(l.kind);
+    l.swapped = a_.swapped(a_.dual() ? pair_kind() : l.kind);
     l.style = a_.touch_look;
     l.touch[0] = touch_now(false);
     l.touch[1] = touch_now(true);
-    if (l.kind < 2 && !(l.kind == 1 && l.layout.place == App::Place::Split) && l.layout.beside == App::Beside::Nothing && a_.has_pad()) l.touch[0] = l.touch[1] = false; // chosen to stay empty
+    if (l.kind < 2 && !(l.kind == 1 && l.layout.place == App::Place::Split) && l.layout.beside == App::Beside::Black) l.touch[0] = l.touch[1] = false; // chosen to stay empty
+    if (l.kind == 1 && l.layout.place == App::Place::Split && !l.layout.device) l.touch[0] = a_.split_keys || a_.fingers(); // its own choice: there is room below the lower screen
     l.pad = a_.last_pad != 0;
-    l.names = a_.guide[l.kind < 2];
+    l.names = !a_.handheld() && a_.guide[l.kind < 2];
     const auto* e = a_.entry(game_.info->id);
     l.art = e ? e->art : game_.art;
     const std::string id = game_.info->id;
+    l.own = a_.own_labels.count(id) > 0;
     const auto chosen = [&](const std::string& k) { const auto v = a_.views.find(k); return v == a_.views.end() ? std::string() : v->second; };
     l.screen = chosen(id + "#screen");
     l.unit = chosen(id);
@@ -173,8 +177,8 @@ PlayScreen::Need PlayScreen::need() const { // for shown_
     return n;
 }
 
-const std::shared_ptr<PlayScreen::Pic>* PlayScreen::pic(const std::string& art, const std::string& name, bool screen, int quality) const {
-    for (auto& p : pics_) if (p->art == art && p->name == name && p->screen == screen && p->quality >= quality) return &p;
+const std::shared_ptr<PlayScreen::Pic>* PlayScreen::pic(const std::string& art, const std::string& name, bool screen, int quality, bool own) const {
+    for (auto& p : pics_) if (p->art == art && p->name == name && p->screen == screen && p->quality >= quality && p->own == own) return &p;
     return nullptr;
 }
 
@@ -209,7 +213,21 @@ std::map<std::string, std::shared_ptr<PlayScreen::Made>> PlayScreen::kept_for(co
 
 // All that what is read depends on.
 std::string PlayScreen::load_key(const std::string& rom, const Look& l, const Need& n) {
-    return file_stamp(rom) + "\n" + rom + "\n" + stamp_of(l.art) + "\n" + l.art + "\n" + l.screen + "\n" + l.unit + "\n" + std::to_string(l.quality) + std::to_string(l.layout.device) + std::to_string(n.screen) + std::to_string(n.unit) + std::to_string(n.pair);
+    return file_stamp(rom) + "\n" + rom + "\n" + stamp_of(l.art, l.own) + "\n" + l.art + "\n" + l.screen + "\n" + l.unit + "\n" + std::to_string(l.quality) + std::to_string(l.layout.device) + std::to_string(n.screen) + std::to_string(n.unit) + std::to_string(n.pair);
+}
+
+// The pictures of one view in memory, ready to make surfaces from. On any thread but that of the display.
+std::shared_ptr<GameView> PlayScreen::copy_of(const gw::GameInfo* info, const std::vector<gw::View>& views, const std::string& art, const std::string& name, int quality, bool own, std::string* warning, const std::atomic<bool>* stop) {
+    auto g = std::make_unique<GameData>();
+    g->info = info;
+    g->own_labels = own;
+    g->views = views;
+    for (size_t i = 0; i < views.size(); i++) if (views[i].name == name) g->view = int(i);
+    load_view_images(*g, art, quality, stop);
+    if (warning) *warning = g->warning;
+    auto v = std::make_shared<GameView>(std::move(g));
+    v->work();
+    return v;
 }
 
 // On the loader's thread. When stopped, what is in `out` is of no use.
@@ -222,28 +240,21 @@ void PlayScreen::read_all(Loaded& out, App* app, const gw::GameInfo* info, const
     load_views(d, l.art);
     out.warning = d.warning;
     out.views = d.views;
-    out.stamp = stamp_of(l.art);
+    out.stamp = stamp_of(l.art, l.own);
     const auto names = names_for(d.views, l, n);
     const auto known = [&](const std::string& name, bool screen, int quality) { for (auto& h : have) if (h.name == name && h.screen == screen && h.quality >= quality) return h.away; return std::shared_ptr<GameView>(); };
     const auto read = [&](const std::string& name, bool screen, int quality) {
-        auto g = std::make_unique<GameData>();
-        g->info = info;
-        g->views = d.views;
-        for (size_t i = 0; i < d.views.size(); i++) if (d.views[i].name == name) g->view = int(i);
-        load_view_images(*g, l.art, quality, stop);
         auto p = std::make_shared<Pic>();
-        p->art = l.art; p->name = name; p->screen = screen; p->quality = quality; p->stamp = out.stamp;
-        p->warning = g->warning;
-        p->away = std::make_shared<GameView>(std::move(g));
-        p->away->work();
+        p->art = l.art; p->name = name; p->screen = screen; p->quality = quality; p->own = l.own; p->stamp = out.stamp;
+        p->away = copy_of(info, d.views, l.art, name, quality, l.own, &p->warning, stop);
         p->view = p->away->handed();
-        if (const auto* box = screen ? nullptr : p->away->unit_box()) { // no unit has buttons or an LCD there
+        if (const auto* box = screen ? nullptr : p->away->unit_box(); box && !Face().plain(*p->away, p->colour)) { // no unit has buttons or an LCD there
             const int w = 12, h = 90;
             const auto px = p->away->read(nullptr, {box->x + box->w * .025f, box->y + box->h * .2f, box->w * .06f, box->h * .6f}, w, h);
             std::vector<uint8_t> c[3];
             for (size_t i = 0; i < px.size(); i++) if (i % 4 < 3) c[i % 4].push_back(px[i]);
             for (auto& v : c) std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(v.size() / 2), v.end());
-            p->colour = {c[0][c[0].size() / 2], c[1][c[1].size() / 2], c[2][c[2].size() / 2], 255};
+            p->colour[0] = p->colour[1] = {c[0][c[0].size() / 2], c[1][c[1].size() / 2], c[2][c[2].size() / 2], 255};
         }
         return p;
     };
@@ -299,7 +310,7 @@ void PlayScreen::prepare(App& a, const Entry& e) {
     h->key = load_key(e.rom, l, n);
     h->art = l.art;
     a.ahead = h;
-    const bool guide = !l.art.empty() && a.at_start != App::AtStart::Never && a.helper_pad();
+    const bool guide = !l.art.empty() && a.at_start != App::AtStart::Never && a.guide_there();
     a.loader->post([h, app = &a, info = e.info, rom = e.rom, l, n, guide] {
         if (h->stop) return;
         auto out = std::make_shared<Loaded>();
@@ -336,10 +347,16 @@ void PlayScreen::load(const Look& l, const Need& n) {
     }
     loading_ = true;
     std::vector<Have> have;
-    for (auto& p : pics_) if (p->art == l.art) have.push_back({p->name, p->screen, p->quality, p->away});
-    a_.loader->post([this, alive = alive_, app = &a_, info = game_.info, rom = base_ ? std::string() : game_.rom, first = !base_, l, n, have] {
+    for (auto& p : pics_) if (p->art == l.art && p->own == l.own) have.push_back({p->name, p->screen, p->quality, p->away});
+    a_.loader->post([this, alive = alive_, app = &a_, info = game_.info, rom = base_ ? std::string() : game_.rom, first = !base_, model = model_, l, n, have] {
         auto out = std::make_shared<Loaded>();
         read_all(*out, app, info, rom, first, l, n, have, nullptr);
+        if (model && first && out->game && out->error.empty()) { // a game in progress
+            auto& m = *out->game->machine;
+            m.run(gw::Machine::kTickRate * 3);
+            m.press(gw::Action::GameA, true); m.run(gw::Machine::kTickRate / 4);
+            m.press(gw::Action::GameA, false); m.run(gw::Machine::kTickRate * 6);
+        }
         app->finish([this, alive, app, out, l] {
             if (*alive) { loaded(*out, l); return; }
             for (auto& p : out->pics) app->loader->post([away = std::move(p->away)] {});
@@ -364,6 +381,7 @@ void PlayScreen::loaded(Loaded& got, const Look& l) {
     if (!rom_note_.empty() && a_.noted.insert(game_.rom).second) { a_.save_settings(); if (note_time_ <= 0) note(rom_note_, 6); } // once; later in Settings
     base_ = std::make_unique<GameView>(std::make_unique<GameData>(std::move(*got.game)));
     base_->upload(a_.r);
+    if (model_) { base_->update(a_.ghost); return; }
     std::ifstream f(fs::u8path(a_.state_path(*game_.info)), std::ios::binary);
     run_ = std::make_unique<Runner>(std::move(base_->data->machine), std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), {}), a_.timing, a_.tap, std::move(base_->data->twin), a_.follow_clock());
     run_->volume = a_.volume;
@@ -373,7 +391,7 @@ void PlayScreen::loaded(Loaded& got, const Look& l) {
 // The name of the game, cut from the artwork once and then kept in a small file. On the loader's thread; null: there is none in it.
 // have: any picture of the unit from that artwork; null: it is read here.
 std::shared_ptr<Flat> PlayScreen::name_of(const std::string& dir, const gw::GameInfo* info, const std::string& art, const std::string& view, GameView* have) {
-    const std::string file = dir + info->id + ".name", stamp = stamp_of(art);
+    const std::string file = dir + info->id + ".name", stamp = stamp_of(art, false);
     {
         std::ifstream f(fs::u8path(file), std::ios::binary);
         std::string s((std::istreambuf_iterator<char>(f)), {}), was, png;
@@ -434,12 +452,9 @@ bool PlayScreen::sign_tick(float dt) {
 // The game is on the display for the first time.
 void PlayScreen::first_shown() {
     a_.mark("game shown");
+    if (model_) return;
     // The units show the time until a game is chosen, which newcomers cannot know
-#ifdef GW_MOBILE
-    const bool fingers = !a_.last_pad;
-#else
-    const bool fingers = false;
-#endif
+    const bool fingers = a_.handheld() && !a_.last_pad;
     if (!guided_) start_open(); // the controller may have come after the first picture
     if (!guided_ && note_time_ <= 0 && a_.starts < 3 && !guide_shown()) for (auto& h : hints()) if (h.text == "Game A" || h.key == "Game A") note("Press " + (fingers ? "Game A" : h.text.empty() ? h.key : h.key + " (" + h.text + ")") + " to start", 6);
 }
@@ -454,8 +469,8 @@ bool PlayScreen::take(const Look& l) {
     const Need n = need();
     if (!base_ || !views_known_ || views_of_ != l.art) { if (!loading_) load(l, n); return back(); }
     const auto names = names_for(views_, l, n);
-    const auto* s = n.screen ? pic(l.art, names.screen, true, 3000) : nullptr;
-    const auto* u = n.unit ? pic(l.art, names.unit, false, l.layout.device ? l.quality : 3000) : nullptr;
+    const auto* s = n.screen ? pic(l.art, names.screen, true, 3000, l.own) : nullptr;
+    const auto* u = n.unit ? pic(l.art, names.unit, false, l.layout.device ? l.quality : 3000, l.own) : nullptr;
     if ((n.screen && !s) || (n.unit && !u) || (s && u && game_.info->screen_count > 1 && (*u)->fits != names.screen)) { if (!loading_) load(l, n); return back(); }
     for (const auto* p : {s, u}) if (p && !(*p)->there) {
         if (!(*p)->view->upload_some(a_.r, v_ ? 5'000'000 : 20'000'000)) { a_.redraw(); return back(); }
@@ -517,7 +532,6 @@ void PlayScreen::follow_choice() {
         fade_ = around_fade_ = 1;
         for (size_t i = 0; i < 2; i++) before_[i] = std::move(old[i]);
         come_ = 0;
-        if (!coming_) a_.held_place = a_.best_place();
         coming_ = true;
     }
     if (!(was.art == l.art)) for (auto& k : versions_) k = {};
@@ -527,7 +541,7 @@ void PlayScreen::follow_choice() {
     for (size_t i = pics_.size(); i-- > 0;) {
         const auto& p = pics_[i];
         if (p == screen_pic_ || p == unit_pic_) continue;
-        bool newer = p->art != l.art;
+        bool newer = p->art != l.art || p->own != l.own;
         for (size_t j = 0; j < pics_.size(); j++) newer |= j != i && pics_[j]->screen == p->screen && (j > i || pics_[j] == screen_pic_ || pics_[j] == unit_pic_);
         if (newer) { drop(p); pics_.erase(pics_.begin() + std::ptrdiff_t(i)); }
     }
@@ -598,8 +612,10 @@ void PlayScreen::drop(const std::shared_ptr<Pic>& p) {
     p->away = nullptr;
 }
 
-// The system is short of memory: only what is on the display stays.
-void PlayScreen::slim() {
+// The system is short of memory: only what is on the display stays. The copies in memory are by far the most; made() reads one again when it needs it.
+void PlayScreen::slim(bool pictures) {
+    for (auto& p : pics_) if (p->there) drop(p);
+    if (!pictures) return;
     for (size_t i = pics_.size(); i-- > 0;) if (pics_[i] != screen_pic_ && pics_[i] != unit_pic_) { drop(pics_[i]); pics_.erase(pics_.begin() + std::ptrdiff_t(i)); }
     for (auto it = made_.begin(); it != made_.end();) it = it->second->face && it->second->face != face_ && it->second->face != around_ ? made_.erase(it) : std::next(it);
 }
@@ -614,7 +630,9 @@ std::shared_ptr<PlayScreen::Made> PlayScreen::made(Face::Want w, const std::stri
     if (const auto m = made_.find(key); m != made_.end() && m->second->stamp == u->stamp) { m->second->used = ++uses_; return m->second; }
     if (making_) return nullptr;
     making_ = true;
-    a_.loader->post([this, alive = alive_, app = &a_, id = std::string(game_.info->id), away = u->away, stamp = u->stamp, key, w, lcds = between ? *between : Lcds{}, on_lcds = between != nullptr]() mutable {
+    struct Again { std::vector<gw::View> views; std::vector<GameView::Opening> openings; }; // for the copy, if it was dropped
+    const auto again = u->away ? nullptr : std::make_shared<Again>(Again{views_, u->view->openings()});
+    a_.loader->post([this, alive = alive_, app = &a_, info = game_.info, u, again, art = u->art, name = u->name, quality = u->quality, own = u->own, id = std::string(game_.info->id), away = u->away, stamp = u->stamp, key, w, lcds = between ? *between : Lcds{}, on_lcds = between != nullptr]() mutable {
         const std::string dir = app->pref + "faces/", file = file_of(dir, id, key);
         std::string was;
         auto m = read_made(file, stamp, was);
@@ -624,6 +642,7 @@ std::shared_ptr<PlayScreen::Made> PlayScreen::made(Face::Want w, const std::stri
             m = std::make_shared<Made>();
             auto face = std::make_shared<Face>();
             auto& by = *app->away;
+            if (!away) { away = copy_of(info, again->views, art, name, quality, own, nullptr, nullptr); away->openings(again->openings); }
             w.g = by.g();
             m->ok = face->plan(by.r(), *away, w, m->rest);
             if (m->ok || w.open) m->ok = face->paint(by.r(), *away, on_lcds ? lcds.in(m->rest) : w.holes);
@@ -638,8 +657,9 @@ std::shared_ptr<PlayScreen::Made> PlayScreen::made(Face::Want w, const std::stri
             }
         }
         m->stamp = stamp;
-        app->finish([this, alive, m, key, kept, open = w.open] {
-            if (!*alive) return;
+        app->finish([this, alive, app, u, away = again ? away : nullptr, m, key, kept, open = w.open]() mutable {
+            if (!*alive) { if (away) app->loader->post([away = std::move(away)] {}); return; }
+            if (away && !u->away) u->away = std::move(away);
             making_ = false;
             news_++;
             a_.mark(open ? kept ? "surface read" : "surface made" : kept ? "controller read" : "controller made");

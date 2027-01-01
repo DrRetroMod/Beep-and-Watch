@@ -37,22 +37,31 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
     static native void nativeInit();
     static native void nativeSecond(Surface surface, float density, int colour);
     static native void nativeSizes(int w0, int h0, float x0, float y0, float s0, int w1, int h1, float x1, float y1, float s1, String model);
+    static native void nativeGone();
     static native void nativeTouch(int phase, int id, float x, float y);
     static native boolean nativeProgress(long got);
     static native void nativeInstallFailed(String why);
     static native void nativeFolder(String uri);
     static native void nativeArt(String[] namesAndUris);
     static native void nativeGame(String what);
+    static native void nativeCuts(int[] boxes, int corner);
 
     @Override
     protected void onCreate(Bundle state) {
+        final String mode = savedMode();
+        use = !savedOtherApps();
+        systemMode(this, mode);
+        colour = colourFor(mode);
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(colour));
         super.onCreate(state);
         if (mBrokenLibraries) return;
+        mSurface.setBackgroundColor(colour); // over the surface, which is black until the first picture: see shown()
         self = this;
         nativeInit();
         game(getIntent());
         mSurface.setDefaultFocusHighlightEnabled(false); // Android would lay a light veil over the whole picture once keys are used
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        cuts();
         displays = getSystemService(DisplayManager.class);
         displays.registerDisplayListener(this, null);
     }
@@ -76,6 +85,82 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
             if (first == null || d.getId() < first.getId()) first = d;
         }
         return first == null ? "" : first.getVendorId() + ":" + first.getProductId();
+    }
+
+    /** Where the camera is in the window, and how round its corners are. */
+    private void cuts() {
+        if (android.os.Build.VERSION.SDK_INT < 28) return;
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
+            final android.view.DisplayCutout cut = insets.getDisplayCutout();
+            final java.util.List<android.graphics.Rect> all = cut == null ? java.util.Collections.emptyList() : cut.getBoundingRects();
+            final int[] boxes = new int[all.size() * 4];
+            for (int i = 0; i < all.size(); i++) {
+                final android.graphics.Rect r = all.get(i);
+                boxes[i * 4] = r.left; boxes[i * 4 + 1] = r.top; boxes[i * 4 + 2] = r.width(); boxes[i * 4 + 3] = r.height();
+            }
+            int corner = 0;
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                for (int where : new int[]{android.view.RoundedCorner.POSITION_TOP_LEFT, android.view.RoundedCorner.POSITION_BOTTOM_LEFT}) {
+                    final android.view.RoundedCorner c = insets.getRoundedCorner(where);
+                    if (c != null) corner = Math.max(corner, c.getRadius());
+                }
+            }
+            nativeCuts(boxes, corner);
+            return v.onApplyWindowInsets(insets);
+        });
+    }
+
+    // --- the colour of the start: that of the app's own light or dark mode ---
+
+    private int colour; // until the first picture
+
+    /** Light, dark or system, from the app's settings. */
+    private String savedMode() {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(new java.io.File(getFilesDir(), "settings.txt")))) {
+            for (String l; (l = r.readLine()) != null;) if (l.startsWith("theme ")) return l.substring(6).trim();
+        } catch (java.io.IOException e) { /* the first start */ }
+        return "system";
+    }
+
+    /** Whether the other display is left to other apps in all games: then nothing of ours appears there at the start. */
+    private boolean savedOtherApps() {
+        int n = 0;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(new java.io.File(getFilesDir(), "settings.txt")))) {
+            for (String l; (l = r.readLine()) != null;) {
+                if (l.equals("onescreen 1")) return true;
+                final String[] p = l.split(" ");
+                if (p.length > 4 && p[0].equals("layout") && (p[1].equals("*/0") || p[1].equals("*/1")) && p[4].equals("4")) n++;
+            }
+        } catch (java.io.IOException e) { /* the first start */ }
+        return n == 2;
+    }
+
+    private int colourFor(String mode) {
+        if (!mode.equals("light") && !mode.equals("dark")) return getColor(R.color.back);
+        android.content.res.Configuration c = new android.content.res.Configuration(getResources().getConfiguration());
+        c.uiMode = c.uiMode & ~android.content.res.Configuration.UI_MODE_NIGHT_MASK
+                | (mode.equals("dark") ? android.content.res.Configuration.UI_MODE_NIGHT_YES : android.content.res.Configuration.UI_MODE_NIGHT_NO);
+        return createConfigurationContext(c).getColor(R.color.back);
+    }
+
+    /** From Android 12 on the system's own start picture follows this too, from the next start. */
+    private static void systemMode(android.content.Context c, String mode) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return;
+        c.getSystemService(android.app.UiModeManager.class).setApplicationNightMode(mode.equals("light") ? android.app.UiModeManager.MODE_NIGHT_NO
+                : mode.equals("dark") ? android.app.UiModeManager.MODE_NIGHT_YES : android.app.UiModeManager.MODE_NIGHT_AUTO);
+    }
+
+    static void mode(String mode) {
+        final GameActivity a = self;
+        if (a != null) a.runOnUiThread(() -> systemMode(a, mode));
+    }
+
+    /** What lies over a surface goes when its first picture has reached the display. */
+    private static void uncover(View v) { v.postOnAnimation(() -> v.postOnAnimation(() -> v.setBackground(null))); }
+
+    static void shown() {
+        final GameActivity a = self;
+        if (a != null) a.runOnUiThread(() -> uncover(mSurface));
     }
 
     /** Back to the app that started the game. */
@@ -130,6 +215,14 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
     @Override public void onDisplayRemoved(int id) { updateSecond(); }
     @Override public void onDisplayChanged(int id) { updateSecond(); }
 
+    private boolean use = true; // otherwise the system has the other display, and shows its home screen or another app there
+    private boolean known; // the app has been told of that display
+
+    static void useSecond(boolean on) {
+        final GameActivity a = self;
+        if (a != null) a.runOnUiThread(() -> { a.use = on; a.updateSecond(); });
+    }
+
     private void updateSecond() {
         if (displays == null) return;
         Display want = null;
@@ -142,6 +235,8 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
                 break;
             }
         }
+        if (want != null) { sizes(want); known = true; } else if (known && started) { nativeGone(); known = false; }
+        if (!use) want = null;
         if (second != null && (want == null || second.getDisplay().getDisplayId() != want.getDisplayId() || !second.isShowing())) {
             second.dismiss();
             second = null;
@@ -150,7 +245,6 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
             try {
                 second = new Second(want);
                 second.show();
-                sizes(want);
             } catch (WindowManager.InvalidDisplayException e) {
                 Log.w(TAG, "second display went away", e);
                 second = null;
@@ -184,13 +278,14 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             // Plain from its very first moment, in the colour of the start screen
-            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(GameActivity.this.getColor(R.color.back)));
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(colour));
+            view.setBackgroundColor(colour);
             getWindow().setWindowAnimations(0);
             setContentView(view);
         }
 
         @Override public void surfaceCreated(SurfaceHolder h) { }
-        @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int hgt) { nativeSecond(h.getSurface(), getResources().getDisplayMetrics().density, GameActivity.this.getColor(R.color.back)); }
+        @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int hgt) { nativeSecond(h.getSurface(), getResources().getDisplayMetrics().density, colour); uncover(view); } // it is in that colour now
         @Override public void surfaceDestroyed(SurfaceHolder h) { nativeSecond(null, 1, 0); }
 
         @Override

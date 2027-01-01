@@ -11,6 +11,7 @@ namespace ui {
 // Rows come and go with what is shown, while the chosen one stays chosen.
 void RowList::follow(const std::vector<Row>& rows) {
     const int n = int(rows.size());
+    if (on == "Top screen" || on == "Bottom screen") for (auto& r : rows) if (r.text != on && (r.text == "Top screen" || r.text == "Bottom screen")) { on = r.text; break; } // the same row, see below_row()
     if (!on.empty() && (sel < 0 || sel >= n || rows[size_t(sel)].text != on)) for (int i = 0; i < n; i++) if (rows[size_t(i)].text == on) { sel = i; reveal = true; break; }
     select(rows, std::clamp(sel, 0, std::max(0, n - 1)));
 }
@@ -112,17 +113,17 @@ Row volume_row(App& a) { return {Icon::Volume, "Volume", a.volume > 0 ? std::to_
 Row theme_row(App& a) { return {Icon::Theme, "Light / dark mode", a.mode == Mode::Light ? "Light" : a.mode == Mode::Dark ? "Dark" : "Same as system", [&a](int way) { a.next_mode(way); shown(a); }, Row::Turn, "Look", {}}; }
 Row hints_row(App& a) { return {Icon::Hints, "Button names on screen", a.guide[a.dual()] ? "On" : "Off", [&a](int) { a.guide[a.dual()] = !a.guide[a.dual()]; shown(a); }, Row::Turn, "Controls", {}}; }
 Row helper_row(App& a) {
-    return {Icon::Controls, "Show controller guide", a.at_start == App::AtStart::First ? "First time" : a.at_start == App::AtStart::Always ? "Every time" : "Never", [&a](int way) { a.at_start = App::AtStart((int(a.at_start) + 3 + way) % 3); shown(a); }, Row::Turn, "Controls", {}};
+    return {Icon::Controls, "Show controls guide", a.at_start == App::AtStart::First ? "First time" : a.at_start == App::AtStart::Always ? "Every time" : "Never", [&a](int way) { a.at_start = App::AtStart((int(a.at_start) + 3 + way) % 3); shown(a); }, Row::Turn, "Controls", {}};
 }
 Row helper_shuts_row(App& a) {
-    return {Icon::Clock, "Hide controller guide", a.start_shuts ? "After " + std::to_string(a.start_shuts) + " seconds" : "On button press", [&a](int way) {
+    return {Icon::Clock, "Hide controls guide", a.start_shuts ? "After " + std::to_string(a.start_shuts) + " seconds" : a.handheld() ? "On button press" : "On key or button press", [&a](int way) {
         constexpr int to[] = {0, 3, 5};
         a.start_shuts = to[((a.start_shuts == 0 ? 0 : a.start_shuts == 3 ? 1 : 2) + 3 + way) % 3];
         shown(a);
     }, Row::Turn, "Controls", {}};
 }
-Row touch_row(App& a) { return {Icon::Touch, "Show touch buttons", a.show_keys ? "Always" : "Only without a controller", [&a](int) { a.show_keys = !a.show_keys; shown(a); }, Row::Turn, "Controls", {}}; }
-Row style_row(App& a) { return {Icon::Style, "Touch button style", a.touch_look == App::TouchLook::Unit ? "Like the device" : a.touch_look == App::TouchLook::Panels ? "Device side panels" : "Plain", [&a](int way) { a.touch_look = App::TouchLook((int(a.touch_look) + 3 + way) % 3); shown(a); }, Row::Turn, "Controls", {}}; }
+Row touch_row(App& a, bool split) { return {Icon::Touch, "Show touch buttons", (split ? a.split_keys : a.show_keys) ? "Always" : "Only without a controller", [&a, split](int) { bool& on = split ? a.split_keys : a.show_keys; on = !on; shown(a); }, Row::Turn, "Controls", {}}; }
+Row style_row(App& a) { return {Icon::Style, "Touch button style", a.touch_look == App::TouchLook::Unit ? "Like the device" : "Plain", [&a](int) { a.touch_look = a.touch_look == App::TouchLook::Unit ? App::TouchLook::Plain : App::TouchLook::Unit; shown(a); }, Row::Turn, "Controls", {}}; }
 Row unlit_row(App& a) {
     return {Icon::Lcd, "Unlit characters", a.ghost <= 0 ? "Off" : a.ghost < .07f ? "Faint" : "Strong", [&a](int way) {
         const int now = a.ghost <= 0 ? 0 : a.ghost < .07f ? 1 : 2;
@@ -131,7 +132,6 @@ Row unlit_row(App& a) {
         shown(a);
     }, Row::Turn, "", {}};
 }
-Row displays_row(App& a) { return {Icon::Displays, "Use both screens", a.one_screen ? "Off" : "On", [&a](int) { a.one_screen = !a.one_screen; shown(a); }, Row::Turn, "Screens", {}}; }
 Row clock_row(App& a) { return {Icon::Clock, "Set clocks automatically", a.set_clocks ? "On" : "Off", [&a](int) { a.set_clocks = !a.set_clocks; shown(a); }, Row::Turn, "Games", {}}; }
 Row updates_row(App& a) { return {Icon::Clock, "Check for updates daily", a.update_auto ? "On" : "Off", [&a](int) { a.update_auto = !a.update_auto; shown(a); }, Row::Turn, "App", {}}; }
 Row check_row(App& a) { return {Icon::Search, "Check for updates now", "", [&a](int) { a.check_updates(true); shown(a); }, Row::Open, "App", {}}; }
@@ -263,7 +263,7 @@ std::vector<ControlsEditor::Foot> ControlsEditor::feet() const {
     std::vector<Foot> f;
     if (!general_) f.push_back(Foot::Which);
     f.push_back(Foot::Standard);
-    if (!general_ && try_buttons && a_.helper_pad()) f.push_back(Foot::Show);
+    if (!general_ && try_buttons && a_.guide_there()) f.push_back(Foot::Show);
     f.push_back(Foot::Done);
     return f;
 }
@@ -389,7 +389,7 @@ void ControlsEditor::frame() {
     SDL_SetRenderClipRect(a_.r, nullptr);
     // As wide as their words need, on two lines where one is too narrow
     const auto f = feet();
-    const auto word = [&](Foot k) -> std::string { return k == Foot::Which ? only_this ? "Applies to: this game" : "Applies to: all games" : k == Foot::Standard ? "Reset controls" : k == Foot::Show ? "Controller guide" : "Done"; };
+    const auto word = [&](Foot k) -> std::string { return k == Foot::Which ? only_this ? "Applies to: this game" : "Applies to: all games" : k == Foot::Standard ? "Reset controls" : k == Foot::Show ? "Controls guide" : "Done"; };
     for (size_t i = 0; i < f.size();) {
         const size_t end = split ? std::min(f.size(), i + 2) : f.size();
         float all = 0;
@@ -452,11 +452,25 @@ static std::string folder_name(const std::string& path) {
 
 Screens LibraryScreen::screens(bool two) {
     const int k = (a_.dual() ? 0 : 2) + two;
-    return {k, two ? 2 : 1, a_.swapped(k), a_.usual_for(k), [this, k](const App::Layout& l) {
-        a_.set_usual(k, l);
+    const auto own = [this] {
         const int own = a_.own_layouts();
         note_ = own == 0 ? "" : own == 1 ? "1 game keeps its own" : std::to_string(own) + " games keep their own";
-    }};
+        shown(a_);
+    };
+    Screens p{k, two ? 2 : 1, a_.swapped(k), a_.usual[k], [this, k, own](const App::Layout& l) { a_.set_usual(k, l); own(); }};
+    p.wide = a_.window_w > a_.window_h;
+    p.sizes = !two && p.wide && a_.handheld() && (a_.show_keys || !a_.has_pad());
+    p.size = p.now.size;
+    if (a_.two()) {
+        p.pair = two;
+        p.other = a_.usual[two];
+        p.choose = [this, two, own](App::Below b) {
+            const auto l = App::with_below(two, a_.usual[two], b);
+            if (two) a_.usual[1] = l; else a_.set_usual(0, l); // those with two screens have a row of their own
+            own();
+        };
+    }
+    return p;
 }
 
 std::vector<Row> LibraryScreen::rows() {
@@ -467,11 +481,12 @@ std::vector<Row> LibraryScreen::rows() {
         r.push_back(volume_row(a_));
         r.push_back({Icon::Layout, "Screens & touch", game_name(screens(false), screens(false).now), [this](int) { go(Page::Screens); }, Row::Open, "Screens", {}});
         r.push_back({Icon::Controls, "Controls", "", [this](int) { pushed_.clear(); edit_.start(nullptr); }, Row::Open, "Controls", {}});
-        if (a_.helper_pad()) { r.push_back(helper_row(a_)); if (a_.at_start != App::AtStart::Never) r.push_back(helper_shuts_row(a_)); }
+        if (a_.guide_there()) { r.push_back(helper_row(a_)); if (a_.at_start != App::AtStart::Never) r.push_back(helper_shuts_row(a_)); }
         r.push_back({Icon::Folder, "Game folders", a_.folders.empty() ? "None" : std::to_string(a_.folders.size()), [this](int) { go(Page::Folders); }, Row::Open, "Games", {}});
         r.push_back({Icon::Import, "Import artwork", "", [this](int) { a_.art_panel(nullptr); }, Row::Open, "Games", {}});
         r.push_back(clock_row(a_));
         r.push_back(start_row(a_));
+        if (!a_.games.empty()) r.push_back({Icon::Hints, "Show the tour again", "", [this](int) { leave(); open_ = false; tour_go_again(); }, Row::Do, "", {}});
         r.push_back(updates_row(a_));
         r.push_back(check_row(a_));
         r.push_back(about_row(a_));
@@ -479,11 +494,8 @@ std::vector<Row> LibraryScreen::rows() {
     case Page::Screens: {
         const auto one = screens(false), two = screens(true);
         const auto touch = [&](const Screens& p) {
-#ifdef GW_MOBILE
-            return touch_rows(a_, p, a_.show_keys || (!p.now.device && !a_.has_pad()));
-#else
-            return touch_rows(a_, p, a_.as_touch && !p.now.device);
-#endif
+            if (p.lcd_split() && a_.split_keys) return touch_rows(a_, p, true);
+            return touch_rows(a_, p, a_.handheld() && (a_.show_keys || (!p.now.device && !a_.has_pad())));
         };
         const auto t1 = touch(one), t2 = touch(two);
         screens_rows(a_, r, one, &two, {t1.style || t2.style, t1.show || t2.show, t1.names || t2.names}, [this] { a_.swap[0] = a_.swap[1] = !a_.swap[0]; a_.second_dirty = true; a_.redraw(); });

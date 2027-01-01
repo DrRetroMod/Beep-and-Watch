@@ -1,0 +1,10 @@
+{
+  "name": "gw - Beep & Watch",
+  "uniqueId": "gw.app.beepwatch",
+  "description": "Supported extensions: zip.",
+  "acceptedFilenameRegex": "^(.*)\\.(?:zip)$",
+  "amStartArguments": "-n app.beepwatch/.GwActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
+  "killPackageProcesses": false,
+  "killPackageProcessesWarning": false,
+  "extra": ""
+}

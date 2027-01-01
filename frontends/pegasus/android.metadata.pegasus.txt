@@ -1,0 +1,4 @@
+collection: Game & Watch
+shortname: gameandwatch
+extension: zip
+launch: am start --user 0 -n app.beepwatch/.GwActivity -a android.intent.action.VIEW -d {file.uri}

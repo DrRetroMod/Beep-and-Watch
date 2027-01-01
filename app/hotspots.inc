@@ -3,8 +3,8 @@
 struct Hotspot { const char *game, *image; gw::Action act; float x0, y0, x1, y1; };
 using A = gw::Action;
 static const Hotspot kHotspots[] = {
-    {"gnw_mario", "Unit.png", A::LUp, .09f, .67f, .19f, .78f}, {"gnw_mario", "Unit.png", A::LDown, .09f, .78f, .19f, .89f},
-    {"gnw_mario", "Unit.png", A::RUp, .79f, .67f, .89f, .78f}, {"gnw_mario", "Unit.png", A::RDown, .79f, .78f, .89f, .89f},
+    {"gnw_mario", "Unit.png", A::LUp, .073f, .67f, .173f, .78f}, {"gnw_mario", "Unit.png", A::LDown, .073f, .78f, .173f, .89f},
+    {"gnw_mario", "Unit.png", A::RUp, .7745f, .67f, .8745f, .78f}, {"gnw_mario", "Unit.png", A::RDown, .7745f, .78f, .8745f, .89f},
     {"gnw_mario", "Unit.png", A::GameA, .588f, .66f, .624f, .74f}, {"gnw_mario", "Unit.png", A::GameB, .637f, .66f, .673f, .74f},
     {"gnw_mario", "Unit.png", A::Time, .684f, .66f, .72f, .74f}, {"gnw_mario", "Unit.png", A::Acl, .318f, .68f, .342f, .72f},
     {"gnw_mario", "Unit.png", A::Alarm, .363f, .68f, .387f, .72f},

@@ -17,12 +17,13 @@ struct GameData {
     std::vector<std::unique_ptr<gw::LcdPanel>> panels;
     std::vector<gw::View> views;
     int view = 0;
+    bool own_labels = false; // Judge: Japanese, as on the unit
     std::map<std::string, gw::Image> images; // for the chosen view
     std::string error, warning, rom_note; // rom_note: the game works, but a ROM is not the usual one
 };
 
 // `view` < 0 picks the default. `quality` is the longest image side worth keeping. still: nothing will be pressed, so without those pictures.
-std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& rom_zip, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only = false, bool still = false);
+std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& rom_zip, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only = false, bool still = false, bool own_labels = false);
 std::unique_ptr<GameData> load_rom(const gw::GameInfo& g, const std::string& rom_zip, const std::atomic<bool>* stop = nullptr); // without pictures
 void load_views(GameData& d, const std::string& art_zip); // the views in the artwork and the plain LCD, no images
 int pick_view(const std::vector<gw::View>& views, const std::string& name, bool screen_only); // the one with this name, or the usual one
@@ -37,13 +38,14 @@ std::vector<Version> versions_of(const GameData& d, bool screen, const std::stri
 bool is_screen_view(const gw::View& v);
 // The view of the whole unit with the same print as this view of the LCD alone, in the version of the unit chosen earlier where both go together.
 std::string unit_view_for(const std::vector<gw::View>& views, const std::string& screen, const std::string& chosen);
+// Labels in another language than English on the unit's own picture: they are shown in English, or as they are
+bool has_own_labels(const gw::GameInfo& g);
+const char* players_label(const gw::GameInfo& g, gw::Action a); // what is printed below Game A and Game B on such a unit, in English; null: nothing
+void translate_labels(const gw::GameInfo& g, const std::string& name, gw::Image& img);
 void load_view_images(GameData& d, const std::string& art_zip, int quality, const std::atomic<bool>* stop = nullptr); // stop: asked between the pictures
 
 struct HitArea { SDL_FRect box; int input; bool printed = false, light = false, line = false, round = false; SDL_FRect shade{}; }; // printed: the pack has no picture of it pressed, so `shade` gets darker or lighter
 
-// A piece of the unit picture with buttons on it, see cuts.inc. In view units.
-enum class Cut { Left, Right, Small, Small2, PanelL, PanelR };
-struct Plate { Cut kind; gw::RectF cut; float middle; }; // middle: where it is across the unit, 0 to 1
 
 class GameView {
 public:
@@ -67,6 +69,7 @@ public:
     void make_edge(SDL_Renderer* r);
     Color edge{0, 0, 0, 0};
     const gw::RectF& bounds() const { return data->views[data->view].bounds; }
+    gw::RectF body() const { return body_.w > 0 ? body_ : bounds(); } // without the empty edge and the shadow around the unit, after work(): of units with one screen
     gw::RectF lcd_bounds(int screen) const; // -1: all of them
     // The visible opening of an LCD, without the frame around it, measured from the pictures. After upload().
     struct Opening { gw::RectF box; float radius = 0; std::vector<float> sides; float mid_x = 0, mid_y = 0, wide = 0, high = 0; int found = 0; }; // in view units; radius of its corners; from top to bottom, how far the frame reaches in on both sides
@@ -85,16 +88,12 @@ public:
     static int pick(const std::vector<HitArea>& hits, const gw::GameInfo& info, float x, float y); // the same among these
     const std::vector<HitArea>& hits() const { return hits_; }
     std::vector<HitArea> places() const; // the buttons of the unit in view units
-    // The pieces that hold every button needed to play: one for each thumb and the small ones, or what is beside the LCD.
-    // Empty if this artwork does not have them all.
-    std::vector<Plate> plates(bool panels) const;
     const gw::RectF* unit_box() const; // the picture that the tables of areas are about, or null
     float detail(const gw::RectF& where) const; // pixels the artwork has there per view unit
     std::vector<uint8_t> read(SDL_Renderer* r, const gw::RectF& region, int w, int h); // that part as pixels (RGBA), with nothing pressed
     void draw_pressed(Gfx& g, SDL_FRect box, const gw::RectF& cut); // only what is held, over a picture of this part
     bool holds(int input) const { const auto& i = data->info->inputs[input]; return from_->shown_.held[i.port] & i.mask; }
     void pretend(const gw::Snapshot& s) { shown_ = s; } // for tests
-    void draw_plate(Gfx& g, SDL_FRect box, const gw::RectF& cut, float radius, Color around);
     bool has_button_art() const; // does this view have on-unit buttons to press?
 
 private:
@@ -120,6 +119,8 @@ private:
     const gw::LayoutItem* forced_ = nullptr; // draw(): just this button is held
     std::set<std::string> alike_;           // those that show no difference to the unit
     Halo halo_;
+    gw::RectF body_{};
+    void find_body();
 };
 
 } // namespace ui

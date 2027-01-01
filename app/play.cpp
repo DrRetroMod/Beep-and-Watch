@@ -15,15 +15,15 @@ namespace {
 
 }
 
-PlayScreen::PlayScreen(App& a, const Entry& e) : a_(a), game_{e.info, e.rom, e.art} {
-    a.save_game = [this] { save_state(); };
+PlayScreen::PlayScreen(App& a, const Entry& e, bool model) : a_(a), game_{e.info, e.rom, e.art}, model_(model) {
+    if (!model) a.save_game = [this] { save_state(); };
+    else begun_ = guided_ = true;
     shown_ = look_now(); // the first frame() starts loading: the other display is known by then
 }
 
 PlayScreen::~PlayScreen() {
     *alive_ = false;
     a_.save_game = nullptr;
-    a_.held_place = App::Place::Best;
     release_all();
     save_state();
     for (auto& p : pics_) drop(p);
@@ -197,11 +197,12 @@ void PlayScreen::pointer(int id, float x, float y, bool down, bool first) {
 // --- before the game begins --------------------------------------------------
 
 void PlayScreen::start_open() {
-    if (!error_.empty() || !a_.helper_pad() || a_.at_start == App::AtStart::Never || (a_.at_start == App::AtStart::First && a_.start_shown.count(game_.info->id))) return;
+    const std::string shown = std::string(game_.info->id) + (a_.keys_guide() ? " keys" : ""); // each of the two once
+    if (!error_.empty() || !a_.guide_there() || a_.at_start == App::AtStart::Never || (a_.at_start == App::AtStart::First && a_.start_shown.count(shown))) return;
     start_ = {};
     start_.open = guided_ = true;
     start_.left = float(a_.start_shuts);
-    if (a_.start_shown.insert(game_.info->id).second) a_.save_settings();
+    if (a_.start_shown.insert(shown).second) a_.save_settings();
     int n = 0; // what is held already, on the way here from the list, does not close it
     SDL_JoystickID* ids = SDL_GetGamepads(&n);
     for (int i = 0; i < n; i++) if (auto* p = SDL_GetGamepadFromID(ids[i])) for (int x = 0; x < SDL_GAMEPAD_AXIS_COUNT; x++) for (const bool positive : {false, true})
@@ -235,7 +236,7 @@ bool PlayScreen::start_event(const SDL_Event& e) {
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: if (e.button.which != SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT) { if (a_.counts(0)) start_close(); } return true;
     case SDL_EVENT_FINGER_DOWN: if (a_.counts(1 + int(e.tfinger.fingerID % 500))) start_close(); return true;
-    case SDL_EVENT_GAMEPAD_REMOVED: if (!a_.helper_pad()) start_close(); return false;
+    case SDL_EVENT_GAMEPAD_REMOVED: if (!a_.guide_there()) start_close(); return false;
     }
     return false; // releases, and what the system reports
 }
@@ -245,6 +246,7 @@ void PlayScreen::show_buttons() {
     release_all();
     start_ = {};
     start_.open = start_.show = true;
+    start_.keys = a_.keys_guide();
     changed();
 }
 
@@ -255,7 +257,9 @@ SDL_FRect PlayScreen::letters_box(float* size) const {
     return {(a_.w - w) / 2, a_.h - 2 * edge - std::max(text, std::min(17 * s, a_.w * .042f)) - h, w, h};
 }
 bool PlayScreen::show_event(const SDL_Event& e) {
+    if (start_.keys != a_.keys_guide()) { start_.keys = !start_.keys; start_.down.clear(); changed(); } // the other one was used
     const auto on_letters = [&](float x, float y) {
+        if (start_.keys) return false;
         const auto b = letters_box();
         if (x < b.x || y < b.y || x >= b.x + b.w || y >= b.y + b.h) return false;
         next_letters(a_);
@@ -269,9 +273,11 @@ bool PlayScreen::show_event(const SDL_Event& e) {
     };
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN:
-        if (menu_key(e)) close(); else if (e.key.scancode == SDL_SCANCODE_BACKSPACE && !e.key.repeat) start_close();
+        if (menu_key(e)) close();
+        else if (a_.keys_guide()) { if (start_.down.insert(e.key.scancode).second) changed(); }
+        else if (e.key.scancode == SDL_SCANCODE_BACKSPACE && !e.key.repeat) start_close();
         return true;
-    case SDL_EVENT_KEY_UP: return true;
+    case SDL_EVENT_KEY_UP: if (start_.down.erase(e.key.scancode)) changed(); return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
         if (e.gbutton.down) a_.last_pad = e.gbutton.which;
         turn(e.gbutton.button, e.gbutton.down);
@@ -286,7 +292,7 @@ bool PlayScreen::show_event(const SDL_Event& e) {
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: if (e.button.which != SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT && a_.counts(0)) { const float k = SDL_GetWindowPixelDensity(a_.window); if (!on_letters(e.button.x * k, e.button.y * k)) start_close(); } return true;
     case SDL_EVENT_FINGER_DOWN: if (a_.counts(1 + int(e.tfinger.fingerID % 500)) && !on_letters(e.tfinger.x * a_.w, e.tfinger.y * a_.h)) start_close(); return true;
-    case SDL_EVENT_GAMEPAD_REMOVED: if (!a_.helper_pad()) start_close(); return false;
+    case SDL_EVENT_GAMEPAD_REMOVED: if (!a_.guide_there()) start_close(); return false;
     }
     return false;
 }
@@ -314,8 +320,9 @@ void PlayScreen::helper_page(const std::string& below) {
         SDL_RenderTexture(g.sdl(), sign_.t.get(), nullptr, &at);
     } else if (sign_.known) centre(game_.info->title, edge + (slot - big) / 2, big, soft(theme.ink), Weight::SemiBold);
     if (!below.empty()) centre(below, a_.h - edge - small, small, theme.soft, Weight::Medium);
-    const float top = edge + slot + (a_.h > a_.w ? 20 : 8) * s, low = start_.show ? a_.h - letters_box().y + 8 * s : below.empty() ? edge : edge + small + 8 * s;
-    if (const auto id = a_.helper_pad()) draw_helper(g, helper_for(*game_.info, a_.controls, SDL_GetGamepadFromID(id), a_.back_key), {pad, top, a_.w - 2 * pad, a_.h - top - low}, least, start_.down, check_);
+    const float top = edge + slot + (a_.h > a_.w ? 20 : 8) * s, low = start_.show && !a_.keys_guide() ? a_.h - letters_box().y + 8 * s : below.empty() ? edge : edge + small + 8 * s;
+    if (a_.keys_guide()) draw_key_helper(g, key_helper_for(*game_.info, a_.controls, keyboard_now(), a_.dual()), {pad, top, a_.w - 2 * pad, a_.h - top - low}, least, start_.down, check_);
+    else if (const auto id = a_.helper_pad()) draw_helper(g, helper_for(*game_.info, a_.controls, SDL_GetGamepadFromID(id), a_.back_key), {pad, top, a_.w - 2 * pad, a_.h - top - low}, least, start_.down, check_);
 }
 
 std::string PlayScreen::helper_test() {
@@ -324,7 +331,8 @@ std::string PlayScreen::helper_test() {
     const Controls keep = a_.controls;
     for (const bool show : {false, true}) for (int round = 0; round < 4; round++) {
         a_.controls = keep;
-        if (round) mix_controls(a_.controls, *game_.info, round);
+        const bool keys = a_.keys_guide();
+        if (round) keys ? mix_keys(a_.controls, *game_.info, round) : mix_controls(a_.controls, *game_.info, round);
         HelperCheck c;
         check_ = &c;
         start_ = {};
@@ -332,7 +340,7 @@ std::string PlayScreen::helper_test() {
         start_.show = show;
         start_frame();
         const float least = a_.second.w > 0 ? helper_text(a_.second.main_dpi) : 14 * a_.s;
-        const std::string bad = helper_problems(helper_for(*game_.info, a_.controls, SDL_GetGamepadFromID(a_.helper_pad()), a_.back_key), a_.controls, *game_.info, c, {0, 0, a_.w, show ? letters_box().y : a_.h}, least);
+        const std::string bad = keys ? key_helper_problems(key_helper_for(*game_.info, a_.controls, keyboard_now(), a_.dual()), a_.controls, *game_.info, c, {0, 0, a_.w, a_.h}, least) : helper_problems(helper_for(*game_.info, a_.controls, SDL_GetGamepadFromID(a_.helper_pad()), a_.back_key), a_.controls, *game_.info, c, {0, 0, a_.w, show ? letters_box().y : a_.h}, least);
         if (!round) bent += c.bent;
         if (!bad.empty()) out += "\n  " + std::string(show ? "to try, " : "") + std::string(round ? "changed " + std::to_string(round) : "usual") + bad;
     }
@@ -344,14 +352,15 @@ std::string PlayScreen::helper_test() {
 
 void PlayScreen::start_frame() {
     a_.modal = {}; // the box underneath is not there now: the press that closes this is not one beside it
-    std::string t = "Press any button to start";
-    if (start_.show) {
+    std::string t = a_.keys_guide() ? "Press any key to start" : "Press any button to start";
+    if (start_.show && a_.keys_guide()) t = "Press the keys to try them. " + key_label(keyboard_now(), SDL_SCANCODE_ESCAPE) + " closes this.";
+    else if (start_.show) {
         const auto all = a_.controls.all(*game_.info, kPad);
         const auto menu = all.find(kSlotMenu);
         t = a_.back_key ? "Press the buttons to try them. Back closes this." : menu != all.end() && !menu->second.empty() ? "Press the buttons to try them. " + source_name(kPad, menu->second[0], SDL_GetGamepadFromID(a_.helper_pad())) + " closes this." : "Press the buttons to try them. Tap to close this.";
     }
     helper_page(t);
-    if (!start_.show) return;
+    if (!start_.show || a_.keys_guide()) return;
     float size = 0;
     const auto b = letters_box(&size);
     const std::string label = "Button letters: " + letters_name(SDL_GetGamepadFromID(a_.helper_pad()));
@@ -362,7 +371,7 @@ void PlayScreen::start_frame() {
 
 // The menu's own page or the controls are open: the names go next to them. Other pages change how the game looks, so there the game stays.
 bool PlayScreen::helper_beside() const {
-    return a_.dual() && !start_.open && run_ && a_.helper_pad() && (edit_.open || (menu_.open && menu_.page == Page::Main));
+    return a_.dual() && !start_.open && run_ && a_.guide_there() && (edit_.open || (menu_.open && menu_.page == Page::Main));
 }
 
 void PlayScreen::event(const SDL_Event& e) {
@@ -404,7 +413,7 @@ void PlayScreen::event(const SDL_Event& e) {
         if (a_.controls.bound(*game_.info, kKeys, kSlotSwap, e.key.scancode)) { swap_screens(); return; }
         switch (e.key.scancode) {
         case SDL_SCANCODE_V: change_view(); return;
-        case SDL_SCANCODE_K: a_.guide[a_.dual()] = !a_.guide[a_.dual()]; changed(); return;
+        case SDL_SCANCODE_K: if (a_.handheld()) return; a_.guide[a_.dual()] = !a_.guide[a_.dual()]; changed(); return;
         case SDL_SCANCODE_M: a_.volume = a_.volume > 0 ? 0 : .7f; note(a_.volume > 0 ? "Sound on" : "Muted"); return;
         case SDL_SCANCODE_MINUS: case SDL_SCANCODE_EQUALS:
             a_.volume = std::clamp(a_.volume + (e.key.scancode == SDL_SCANCODE_MINUS ? -.1f : .1f), 0.f, 1.f);
@@ -421,9 +430,8 @@ void PlayScreen::event(const SDL_Event& e) {
     case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: if (a_.counts(1 + int(e.tfinger.fingerID % 500))) pointer(1 + int(e.tfinger.fingerID % 500), e.tfinger.x * a_.w, e.tfinger.y * a_.h, true, e.type == SDL_EVENT_FINGER_DOWN); break;
     case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED: pointer(1 + int(e.tfinger.fingerID % 500), 0, 0, false); break;
     // touching the second display takes focus from the window; the game carries on
-    case SDL_EVENT_LOW_MEMORY: slim(); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST: if (!a_.dual()) release_all(); break;
-    case SDL_EVENT_WILL_ENTER_BACKGROUND: release_all(); away_ = true; rest(); save_state(); break;
+    case SDL_EVENT_WILL_ENTER_BACKGROUND: release_all(); away_ = true; rest(); save_state(); slim(false); break; // nothing runs any more when the signal for little memory comes
     case SDL_EVENT_DID_ENTER_FOREGROUND: away_ = false; rest(); break;
     }
 }
@@ -631,98 +639,6 @@ std::string PlayScreen::versions_test() {
 
 // Buttons to touch, where the thumbs had them on the unit: `left` and `right`, and Game A and so on in a row in `below`.
 // With two players each side is one player's.
-void PlayScreen::touch_buttons(SDL_FRect left, SDL_FRect right, SDL_FRect below) {
-    auto& g = *a_.g;
-    const auto& info = *game_.info;
-    chips_.clear();
-    piece_hits_.clear();
-    const bool two = two_player(info);
-    const auto draw = [&](SDL_FRect b, float radius, int input, float size) {
-        if (measuring_) { chips_.push_back({b, input}); return; }
-        const auto held = held_.find(input);
-        const bool on = held != held_.end() && !held->second.empty();
-        const std::string name = slot_name(info, slot_of(info, info.inputs[input]));
-        g.outline(b, radius, std::max(1.f, 1.5f * a_.s), on ? theme.ink : theme.soft, on ? theme.ink : theme.raised);
-        // One word below the other where the name is too long for one line
-        std::vector<std::string> lines{name};
-        const float most = b.w * .86f;
-        if (g.text_width(name, size, Weight::SemiBold) > most && radius > b.h * .4f) {
-            lines.clear();
-            std::string word;
-            for (std::istringstream in(name); in >> word;) {
-                if (!lines.empty() && g.text_width(lines.back() + " " + word, size, Weight::SemiBold) <= most) lines.back() += " " + word; else lines.push_back(word);
-            }
-        }
-        float full = 0;
-        for (auto& t : lines) full = std::max(full, g.text_width(t, size, Weight::SemiBold));
-        if (full > most) size *= most / full;
-        if (lines.size() > 1) size = std::min(size, b.h * .74f / (1.12f * float(lines.size())));
-        const float step = size * 1.12f;
-        float y = b.y + (b.h - step * float(lines.size() - 1) - size) / 2;
-        for (auto& t : lines) { g.text(t, b.x + (b.w - g.text_width(t, size, Weight::SemiBold)) / 2, y, size, on ? theme.back : theme.ink, Weight::SemiBold); y += step; }
-        chips_.push_back({b, input});
-    };
-    // One thumb's buttons as a cross, or whatever part of it there is
-    struct Spot { int input; float x, y; };
-    const auto cluster = [&](SDL_FRect area, std::vector<Spot> spots) {
-        if (spots.empty()) return;
-        float x0 = 9, x1 = -9, y0 = 9, y1 = -9;
-        for (auto& p : spots) { x0 = std::min(x0, p.x); x1 = std::max(x1, p.x); y0 = std::min(y0, p.y); y1 = std::max(y1, p.y); }
-        const float u = std::min({area.w / (x1 - x0 + 1.05f), area.h / (y1 - y0 + 1.05f), 118 * a_.s}), d = u * .95f;
-        for (auto& p : spots) draw({area.x + area.w / 2 + (p.x - (x0 + x1) / 2) * u - d / 2, area.y + area.h / 2 + (p.y - (y0 + y1) / 2) * u - d / 2, d, d}, d / 2, p.input, points(7, 17 * a_.s));
-    };
-    const auto player = [&](int who, SDL_FRect l, SDL_FRect r) {
-        std::vector<Spot> a, b;
-        bool cross = false;
-        for (int i = 0; i < info.input_count; i++) cross |= (!two || info.inputs[i].player == who) && (info.inputs[i].action == Action::Up || info.inputs[i].action == Action::Button1);
-        for (int i = 0; i < info.input_count; i++) {
-            if (two && info.inputs[i].player != who) continue;
-            switch (info.inputs[i].action) {
-            case Action::Up: case Action::LUp: a.push_back({i, 0, -1}); break;
-            case Action::Down: case Action::LDown: a.push_back({i, 0, 1}); break;
-            case Action::Left: case Action::LLeft: a.push_back({i, -1, 0}); break;
-            case Action::LRight: a.push_back({i, 1, 0}); break;
-            case Action::Right: if (cross) a.push_back({i, 1, 0}); else b.push_back({i, 0, 0}); break; // one button for each thumb
-            case Action::RUp: b.push_back({i, 0, -1}); break;
-            case Action::RDown: b.push_back({i, 0, 1}); break;
-            case Action::RLeft: b.push_back({i, -1, 0}); break;
-            case Action::RRight: b.push_back({i, 1, 0}); break;
-            case Action::Button1: b.push_back({i, 0, 0}); break;
-            case Action::Button2: b.push_back({i, 1, 0}); break;
-            case Action::Button3: b.push_back({i, 0, 1}); break;
-            default: break;
-            }
-        }
-        // Units with a rocker for each hand
-        const std::string id = info.id;
-        const bool sideways_right = id == "gnw_mickdon" || id == "gnw_squish", sideways_left = id == "gnw_cgrab";
-        if (sideways_right || sideways_left) {
-            std::vector<Spot> all;
-            all.swap(a);
-            for (auto& p : all) ((p.y == 0) == sideways_right ? b : a).push_back(p);
-        }
-        // up and down alone sit next to each other, not with a gap for the middle
-        for (auto* c : {&a, &b}) if (std::none_of(c->begin(), c->end(), [](const Spot& p) { return p.y == 0; })) for (auto& p : *c) p.y *= .52f;
-        for (auto* c : {&a, &b}) if (std::none_of(c->begin(), c->end(), [](const Spot& p) { return p.x == 0; })) for (auto& p : *c) p.x *= .52f;
-        cluster(l, a);
-        cluster(r, b);
-    };
-    if (!two) player(0, left, right);
-    else for (int who : {0, 1}) {
-        const auto& h = who ? right : left;
-        const float small = points(7, 14 * a_.s), t = small + 10 * a_.s;
-        const std::string name = "Player " + std::to_string(who + 1);
-        if (!measuring_) g.text(name, h.x + (h.w - g.text_width(name, small)) / 2, h.y, small, theme.ink);
-        if (h.w > h.h) player(who, {h.x, h.y + t, h.w * .62f, h.h - t}, {h.x + h.w * .66f, h.y + t, h.w * .34f, h.h - t});
-        else player(who, {h.x, h.y + t, h.w, (h.h - t) * .62f}, {h.x, h.y + t + (h.h - t) * .66f, h.w, (h.h - t) * .34f});
-    }
-    std::vector<int> row;
-    for (Action act : {Action::GameA, Action::GameB, Action::Time, Action::Alarm, Action::Acl}) for (int i = 0; i < info.input_count; i++) if (info.inputs[i].action == act) row.push_back(i);
-    const float gap = 8 * a_.s, w = std::min(104 * a_.s, (below.w - gap * (row.size() - 1)) / row.size()), h = std::min(below.h, 40 * a_.s);
-    float x = below.x + (below.w - w * row.size() - gap * (row.size() - 1)) / 2;
-    for (int i : row) { draw({x, below.y + below.h - h, w, h}, 8 * a_.s, i, points(7, 15 * a_.s)); x += w + gap; }
-}
-
 // --- pictures ----------------------------------------------------------------
 
 // The LCD alone is to have the rest of its unit around it. Nothing else changes: it stays where it is, as large as it is.
@@ -742,12 +658,13 @@ float PlayScreen::game_mm() const { // pixels per millimetre on the display with
     return dpi > 0 ? dpi / 25.4f : 6.3f * a_.s;
 }
 
-Color PlayScreen::unit_colour() const {
-    return unit_pic_ ? unit_pic_->colour : theme.back;
+Color PlayScreen::unit_colour(bool sides) const {
+    return unit_pic_ ? unit_pic_->colour[sides] : theme.back;
 }
 
 bool PlayScreen::surface(SDL_FRect area, SDL_FRect on, bool bare) {
     if (!surface_around() || !unit_ || !unit_->unit_box()) { around_.reset(); return false; }
+    if (kind() == 3 && a_.w > a_.h && lcds_shape().across) { const float in = std::round(1.8f * game_mm()); area.x += in; area.w -= 2 * in; } // with the frames
     const auto to = lcds(area);
     Face::Want w;
     w.area = {std::round(on.x), std::round(on.y), std::floor(on.w), std::floor(on.h)};
@@ -767,7 +684,7 @@ bool PlayScreen::surface(SDL_FRect area, SDL_FRect on, bool bare) {
     else if (around_ && !(last.x == w.area.x && last.y == w.area.y && last.w == w.area.w && last.h == w.area.h)) around_.reset();
     if (!around_ || around_fade_ < 1) a_.g->fill(on, unit_colour());
     if (around_) around_->draw(*a_.g, *unit_, false, around_fade_); else if (!probing_) around_fade_ = 0;
-    for (size_t i = 0; i < to.size(); i++) v_->draw_lcd(*a_.g, int(i), to[i], {0, 0, 0});
+    for (size_t i = 0; i < to.size(); i++) { v_->draw_lcd(*a_.g, int(i), to[i], {0, 0, 0}); seen_lcd(*v_, int(i), to[i]); }
     return true;
 }
 
@@ -800,7 +717,7 @@ SDL_FRect PlayScreen::behind_box(SDL_FRect area) const {
 }
 
 void PlayScreen::behind(SDL_FRect area) {
-    if (device_behind() && unit_) unit_->draw(a_.r, behind_box(area), nullptr, false);
+    if (device_behind() && unit_) { const auto b = behind_box(area); unit_->draw(a_.r, b, nullptr, false); seen(*unit_, unit_->bounds(), b, true); }
 }
 
 // One or the other, never the LCD alone over the unit: the two pictures have the print in slightly different places.
@@ -857,14 +774,14 @@ std::string PlayScreen::around_test() {
 
 // Everything in one place: the unit, or its LCDs next to each other as on the unit.
 void PlayScreen::whole(SDL_FRect area) {
-    if (layout().device) { v_->draw(a_.r, area); return; }
+    if (layout().device) { v_->draw(a_.r, area); seen(*v_, v_->bounds(), area, true); return; }
     const auto to = lcds(area);
-    for (size_t i = 0; i < to.size(); i++) v_->draw_lcd(*a_.g, int(i), to[i], theme.back);
+    for (size_t i = 0; i < to.size(); i++) { v_->draw_lcd(*a_.g, int(i), to[i], theme.back); seen_lcd(*v_, int(i), to[i]); }
 }
 
 PlayScreen::Lcds PlayScreen::lcds_shape() const {
     Lcds r;
-    const bool side = kind() == 1 && layout().place == App::Place::Side;
+    const bool side = (kind() == 1 && layout().place == App::Place::Side) || lying();
     r.across = game_.info->layout == gw::Layout::Horizontal || side;
     r.down = game_.info->layout == gw::Layout::Vertical && !side;
     r.gap = game_.info->screen_count > 1 ? std::round(surface_around() ? 2.6f * game_mm() : 6 * a_.s) : 0; // with room for the frame of each
@@ -914,7 +831,7 @@ void PlayScreen::half(int i) {
     float inches = 1e9f;
     Guide names;
     // Beside the names on the face of the unit is the app's own button
-    const bool with_face = !layout().device && shown_.style == App::TouchLook::Unit && unit_;
+    const bool with_face = !layout().device && unit_;
     const float aside = with_face ? 13 * names_dpi() / 25.4f : 0;
     const float dpi[2] = {swapped() ? a_.second.dpi : a_.second.main_dpi, (swapped() ? a_.second.main_dpi : a_.second.dpi) * a_.match};
     for (int n = 0; n < 2; n++) {
@@ -953,6 +870,7 @@ void PlayScreen::half(int i) {
         const auto all = unit_->bounds();
         half_box_ = {box.x - (p.x - all.x) * k[0], a_.h - (p.y + p.h - all.y) * k[0] + std::ceil(.004f * h), all.w * k[0], all.h * k[0]};
         unit_->draw(a_.r, half_box_, nullptr, false);
+        seen(*unit_, all, half_box_, true);
         // The plate with the name is whole or not there: where the display ends within it, the case just below it goes on up to the edge
         const float over = p.y - all.y, cut = over * .33f * k[0] + half_box_.y, end = over * .8f * k[0] + half_box_.y;
         if (cut < 0 && end > 1) {
@@ -962,40 +880,22 @@ void PlayScreen::half(int i) {
             unit_->draw_part(a_.r, {half_box_.x, 0, all.w * k[0], row.h * k[0]}, row, false);
             SDL_SetRenderScale(a_.r, 1, 1);
         }
-    } else if (layout().device) v_->draw_part(a_.r, box, p, i == 1); else {
+    } else if (layout().device) { v_->draw_part(a_.r, box, p, i == 1); seen(*v_, p, box, i == 1); } else {
         const float tall = i == 1 && around ? halves() : 1; // the lower LCD as tall as the upper one is
         SDL_SetRenderScale(a_.r, 1, tall);
         from.draw_lcd(*a_.g, i, {box.x, box.y / tall, box.w, box.h / tall}, on_face || around ? Color{0, 0, 0} : theme.back);
+        seen_lcd(from, i, box);
         SDL_SetRenderScale(a_.r, 1, 1);
     }
     if (i == 0) return;
     if (touch) { if (!on_face) controller({0, h, a_.w, a_.h - h}, rest); chips_on_ = 1; }
     else if (guide_shown()) {
-        if (on_face) printed(face_ ? face_->colour() : unit_colour(), [&] { draw_guide(names, rest); }); else draw_guide(names, rest);
+        if (on_face) printed(shown_.style == App::TouchLook::Plain ? theme.back : face_ ? face_->colour() : unit_colour(), [&] { draw_guide(names, rest); }); else draw_guide(names, rest);
     }
 }
 
 // Whether there have to be buttons to touch besides the picture.
-bool PlayScreen::touch_now(bool on_unit) const {
-#ifdef GW_MOBILE
-    if (a_.show_keys) return true;
-#if defined(GW_IOS)
-    return !on_unit && !a_.last_pad; // it may report a controller that nobody holds
-#else
-    return !on_unit && !a_.has_pad();
-#endif
-#else
-    return a_.as_touch && !on_unit;
-#endif
-}
-
-bool PlayScreen::menu_stays() const {
-#ifdef GW_MOBILE
-    return !a_.last_pad;
-#else
-    return a_.as_touch && !a_.last_pad;
-#endif
-}
+bool PlayScreen::touch_now(bool on_unit) const { return a_.handheld() && (a_.show_keys || (!on_unit && a_.fingers())); }
 
 void PlayScreen::game_display() {
     if (split()) { half(0); return; }
@@ -1020,6 +920,7 @@ void PlayScreen::other_display() {
         if (rest.h > 0) up.h -= rest.h + 16 * a_.s;
         unit_on_ = 1;
         unit_->draw(a_.r, up);
+        seen(*unit_, unit_->bounds(), up, true);
         if (touch) controller({0, up.y + up.h + 8 * a_.s, a_.w, a_.h - up.y - up.h - 8 * a_.s}, rest);
         else if (guide_shown()) draw_guide(names, rest);
         return;
@@ -1027,7 +928,35 @@ void PlayScreen::other_display() {
     if (controller_display() || touch_needed(layout().device && v_->has_button_art())) controller({0, 0, a_.w, a_.h}, area);
 }
 
+// Both screens of a fold-out unit next to each other on the only display, which is held sideways
+bool PlayScreen::lying() const { return kind() == 3 && layout().place == App::Place::Side && !layout().device && game_.info->layout == gw::Layout::Vertical && a_.w > a_.h; }
+
+bool PlayScreen::tall_device() const { return kind() == 2 && layout().device && a_.handheld() && a_.w > a_.h && !touch_needed(v_ && v_->has_button_art()); }
+
+// In the middle, unless the camera would cover the LCD or a button there.
+SDL_FRect PlayScreen::tall_box() const {
+    const auto b = v_->body();
+    const float k = std::min(a_.w / b.w, a_.h / b.h);
+    SDL_FRect r{(a_.w - b.w * k) / 2, (a_.h - b.h * k) / 2, b.w * k, b.h * k};
+    std::vector<gw::RectF> wanted{v_->lcd_bounds(0)};
+    for (auto& h : v_->places()) wanted.push_back({h.box.x, h.box.y, h.box.w, h.box.h});
+    const auto free = [&](float by) {
+        for (auto& c : a_.cuts) for (auto& p : wanted) if (const SDL_FRect at{r.x + by + (p.x - b.x) * k, r.y + (p.y - b.y) * k, p.w * k, p.h * k}; SDL_HasRectIntersectionFloat(&at, &c)) return false;
+        return true;
+    };
+    for (float by = 0; by <= r.x; by += 1) for (float to : {by, -by}) if (free(to)) { r.x += to; return r; }
+    return r;
+}
+
 void PlayScreen::only_display() {
+    if (tall_device() && v_) {
+        const auto body = v_->body();
+        const auto to = tall_box();
+        unit_on_ = 0;
+        v_->draw(a_.r, to, &body);
+        seen(*v_, body, to, true);
+        return;
+    }
     const float m = layout().device ? 12 * a_.s : 0;
     SDL_FRect area{m, m, a_.w - 2 * m, a_.h - 2 * m};
     if (layout().device) unit_on_ = 0;
@@ -1041,19 +970,17 @@ void PlayScreen::only_display() {
             chips_on_ = 0;
             chips_.clear();
             piece_hits_.clear();
-            SDL_FRect all{e, e, a_.w - 2 * e, a_.h - 2 * e};
             if (pieces_wanted() && !unit_) return;
             if (face({0, 0, a_.w, a_.h}, true, true, {})) { whole(face_rest_); return; }
             const bool on_face = face({0, 0, a_.w, a_.h}, false, false, {});
             if (!on_face) corner_menu({0, 0, a_.w, a_.h}, true);
             chips_.clear();
-            if (!on_face && pieces(all, true)) { whole(all); return; }
             const float row = 40 * a_.s, least = std::max(a_.w * .16f, 96 * a_.s);
             const auto b = layout().device ? v_->bounds() : v_->opening(0).box;
-            const bool stacked = !layout().device && game_.info->layout == gw::Layout::Vertical;
+            const bool stacked = !layout().device && lcds_shape().down;
             const float side = std::max(least, std::min(a_.w * .28f, (a_.w - (a_.h - row) * b.w / (b.h * (stacked ? 2 : 1))) / 2 - 2 * e)); // what a narrow picture leaves
-            touch_buttons({e, a_.h * .3f, side - e, a_.h * .7f - e}, {a_.w - side, a_.h * .3f, side - e, a_.h * .7f - e}, {side + e, a_.h - row - 6 * a_.s, a_.w - 2 * side - 2 * e, row});
             area = {side + e, area.y, a_.w - 2 * side - 2 * e, a_.h - row - 12 * a_.s - area.y};
+            touch_buttons({e, a_.h * .3f, side - e, a_.h * .7f - e}, {a_.w - side, a_.h * .3f, side - e, a_.h * .7f - e}, {side + e, a_.h - row - 6 * a_.s, a_.w - 2 * side - 2 * e, row}, area);
         }
         chips_on_ = 0;
         if (a_.w >= a_.h || !surface(area, {0, 0, a_.w, area.y + area.h + 14 * a_.s}, true)) whole(area);
@@ -1072,11 +999,59 @@ void PlayScreen::note_box() {
     if (note_time_ <= 0 || note_.empty() || paused()) return;
     auto& g = *a_.g;
     const float s = a_.s, size = 16 * s, pad = 16 * s;
-    const std::string t = g.fit(note_, size, a_.w - 2 * pad - (menu_stays() ? 2 * (menu_box().x + menu_box().w + 4 * s) : 24 * s), Weight::SemiBold);
+    const std::string t = g.fit(note_, size, a_.w - 2 * pad - (a_.handheld() ? 2 * (menu_box().x + menu_box().w + 4 * s) : 24 * s), Weight::SemiBold);
     const float w = g.text_width(t, size, Weight::SemiBold) + 2 * pad;
     const SDL_FRect b{std::round((a_.w - w) / 2), 14 * s, w, 36 * s};
     g.round(b, 18 * s, {theme.back.r, theme.back.g, theme.back.b, 225});
     g.text(t, b.x + pad, b.y + (b.h - size) / 2, size, theme.ink, Weight::SemiBold);
+}
+
+std::string PlayScreen::menu_where() const {
+    char t[120];
+    std::string r = menu_.open ? "menu open" : "menu closed";
+    if (pad_menu_on_ >= 0) { std::snprintf(t, sizeof t, "; button %d %.0f %.0f %.0f %.0f", pad_menu_on_, pad_menu_.x, pad_menu_.y, pad_menu_.w, pad_menu_.h); r += t; }
+    for (auto& m : menu_spots_) { std::snprintf(t, sizeof t, "; button %d %.0f %.0f %.0f %.0f", m.first, m.second.x, m.second.y, m.second.w, m.second.h); r += t; }
+    return r;
+}
+
+int PlayScreen::pose() {
+    if (!error_.empty()) return -1;
+    follow_choice();
+    if (!v_ || !base_ || !(look_now() == shown_) || loading_) return 0;
+    if (probe() != 0) return 0;
+    coming_ = true;
+    come_ = fade_ = around_fade_ = 1;
+    return 1;
+}
+
+Texture PlayScreen::picture(int display, bool button, int& w, int& h, SDL_FRect& menu) {
+    Texture small;
+    on_display(display, [&] {
+        chips_.clear(); piece_hits_.clear(); menu_spots_.clear(); lcd_at_.clear(); on_unit_.clear(); unit_at_.clear();
+        unit_on_ = pad_menu_on_ = chips_on_ = -1;
+        Texture all(SDL_CreateTexture(a_.r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, int(a_.w), int(a_.h)));
+        w = std::max(1, int(a_.w) / 2); h = std::max(1, int(a_.h) / 2);
+        small.reset(SDL_CreateTexture(a_.r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h));
+        if (!all || !small) { small.reset(); return; }
+        SDL_Texture* const before = SDL_GetRenderTarget(a_.r);
+        SDL_SetRenderTarget(a_.r, all.get());
+        in_game([&] {
+            game_part(display);
+            if (!button) return;
+            if (a_.handheld()) menu_corner(display); else menu_button(1);
+        });
+        SDL_SetTextureScaleMode(all.get(), SDL_SCALEMODE_LINEAR);
+        SDL_SetTextureScaleMode(small.get(), SDL_SCALEMODE_LINEAR);
+        SDL_SetRenderTarget(a_.r, small.get());
+        SDL_RenderTexture(a_.r, all.get(), nullptr, nullptr);
+        SDL_SetRenderTarget(a_.r, before);
+        SDL_FRect at{};
+        if (!a_.handheld()) at = menu_box();
+        else if (pad_menu_on_ == display) at = pad_menu_;
+        else for (auto& m : menu_spots_) if (m.first == display) at = m.second;
+        menu = {at.x / a_.w, at.y / a_.h, at.w / a_.w, at.h / a_.h};
+    });
+    return small;
 }
 
 bool PlayScreen::tick(float dt) {
@@ -1115,7 +1090,6 @@ bool PlayScreen::tick(float dt) {
         const bool guide = start_.open && !start_.show;
         if (v_ && (((ready_ || (guide && !a_.dual())) && (!guide || sign_.known)) || wait_ > kPatience)) {
             coming_ = true;
-            a_.held_place = a_.best_place();
             if (ready_) fade_ = around_fade_ = 1; // not softly on top of that
             a_.mark("game comes");
         }
@@ -1165,15 +1139,13 @@ void PlayScreen::frame() {
         });
     };
     const auto quiet = [&] { // the way into the menu
-        if (paused() || pad_menu_on_ >= 0) return; // there is one among the buttons to touch
-        if (menu_stays()) menu_button(.45f);
-#ifndef GW_MOBILE
-        else if (mouse_ > 0) menu_button(std::min(1.f, mouse_ / .5f));
-#endif
+        if (paused()) return;
+        if (a_.handheld()) { menu_corner(a_.dual() && a_.drawing == (swapped() ? 0 : 1) ? 1 : 0); return; }
+        if (pad_menu_on_ < 0 && mouse_ > 0) menu_button(std::min(1.f, mouse_ / .5f)); // otherwise there is one among the buttons to touch
     };
     // Drawing a display brings its buttons up to date; those on the other one stay as they are
     const auto forget = [&](int display) { if (chips_on_ == display) { chips_.clear(); piece_hits_.clear(); } if (unit_on_ == display) unit_on_ = -1; if (pad_menu_on_ == display) pad_menu_on_ = -1;
-        menu_spots_.erase(std::remove_if(menu_spots_.begin(), menu_spots_.end(), [&](const auto& m) { return m.first == display; }), menu_spots_.end()); };
+        menu_spots_.erase(std::remove_if(menu_spots_.begin(), menu_spots_.end(), [&](const auto& m) { return m.first == display; }), menu_spots_.end()); lcd_at_.clear(); on_unit_.clear(); unit_at_.clear(); };
     if (!a_.dual()) {
         forget(0); forget(1);
         if (start_.open) { start_frame(); return; }
@@ -1183,15 +1155,16 @@ void PlayScreen::frame() {
         return;
     }
     // The second display is redrawn only when what it shows has changed.
-    std::string now = std::to_string(start_.open) + std::to_string(swapped()) + game_name(screens(), layout()) + std::to_string(int(layout().beside)) + std::to_string(layout().fill) + std::to_string(layout().device) + std::to_string(edit_.open) + std::to_string(int(std::ceil(edit_.waiting))) + std::to_string(a_.show_keys) + std::to_string(int(a_.touch_look)) + std::to_string(unit_ != nullptr) + std::to_string(a_.guide[1]) + std::to_string(a_.black)
+    std::string now = std::to_string(start_.open) + std::to_string(swapped()) + game_name(screens(), layout()) + std::to_string(int(layout().beside)) + std::to_string(int(below())) + std::to_string(layout().fill) + std::to_string(layout().device) + std::to_string(edit_.open) + std::to_string(int(std::ceil(edit_.waiting))) + std::to_string(a_.show_keys) + std::to_string(int(a_.touch_look)) + std::to_string(unit_ != nullptr) + std::to_string(a_.guide[1]) + std::to_string(a_.black)
         + std::to_string(a_.volume) + error_ + (a_.panel ? a_.panel->title + std::to_string(a_.panel->sel) : "") + (note_time_ > 0 ? note_ : "") + (v_ ? "v" + std::to_string(v_->data->view) + "/" + std::to_string(looks_) + "/" + std::to_string(news_) : "") + std::to_string(a_.ghost) + menu_.list.on + std::to_string(a_.last_pad) + letters_name(a_.pad())
         + "m" + std::to_string(menu_.open) + std::to_string(int(menu_.page)) + std::to_string(menu_.list.sel) + std::to_string(int(menu_.list.scroll.at)) + menu_.note + std::to_string(a_.match) + std::to_string(theme.back.r)
         + std::to_string(int(a_.window_w)) + "x" + std::to_string(int(a_.window_h)) + std::to_string(mouse_ > 0 ? int(mouse_ * 60) * (mouse_ < .5f) + 1 : 0);
     for (auto& [i, who] : held_) if (!who.empty()) now += "," + std::to_string(i);
-    if (helper_beside()) now += "h" + helper_for(*game_.info, a_.controls, SDL_GetGamepadFromID(a_.helper_pad()), a_.back_key).key();
+    if (helper_beside() && a_.keys_guide()) now += "h" + key_helper_for(*game_.info, a_.controls, keyboard_now(), a_.dual()).key();
+    else if (helper_beside()) now += "h" + helper_for(*game_.info, a_.controls, SDL_GetGamepadFromID(a_.helper_pad()), a_.back_key).key();
     if (now != second_shown_) { second_shown_ = now; a_.second_dirty = true; }
-    const auto first = [&] { forget(0); if (helper_beside()) { helper_page(""); return; } game([&] { if (kind() < 2) game_display(); else only_display(); note_box(); if (!swapped()) quiet(); }); dim(); if (paused() && !start_.open && !choosing) pause_sign({0, 0, a_.w, a_.h}); };
-    const auto other = [&] { forget(1); game([&] { if (kind() < 2) other_display(); if (swapped()) quiet(); }); dim(); menus(); };
+    const auto first = [&] { forget(0); if (helper_beside()) { helper_page(""); return; } game([&] { if (kind() < 2) game_display(); else only_display(); note_box(); if (a_.handheld() || !swapped()) quiet(); }); dim(); if (paused() && !start_.open && !choosing) pause_sign({0, 0, a_.w, a_.h}); };
+    const auto other = [&] { forget(1); game([&] { if (below() == App::Below::Black) a_.g->fill({0, 0, a_.w, a_.h}, {0, 0, 0}); if (kind() < 2) other_display(); if (a_.handheld() || swapped()) quiet(); }); dim(); menus(); };
     if (start_.open) start_frame(); // always here, whatever the other one is there for
     else if (swapped()) other(); else first();
     if (a_.second_dirty) a_.draw_second([&] { if (swapped()) first(); else other(); });

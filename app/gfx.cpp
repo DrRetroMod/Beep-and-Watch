@@ -82,6 +82,8 @@ void Halo::draw(SDL_Renderer* r, const SDL_FRect& p, Color c) const {
     SDL_RenderTexture(r, t.get(), nullptr, &d);
 }
 
+const unsigned char* font_data(Weight w) { return w == Weight::Medium ? kFontMedium : kFontSemiBold; }
+
 struct Gfx::Font {
     Texture tex;
     int size = 0;
@@ -93,7 +95,7 @@ Gfx::Font& Gfx::font(int px, Weight w) {
     auto& f = fonts_[{px, int(w)}];
     if (f) return *f;
     f = std::make_shared<Font>();
-    const unsigned char* data = w == Weight::Medium ? kFontMedium : kFontSemiBold;
+    const unsigned char* data = font_data(w);
     stbtt_fontinfo info;
     stbtt_InitFont(&info, data, 0);
     int asc = 0, desc = 0, gap = 0;

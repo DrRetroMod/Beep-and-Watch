@@ -402,7 +402,9 @@ int main(int argc, char** argv) {
         else if (o == "--key") { const auto v = next(); const auto p = v.find(':'); if (p != std::string::npos) typed.push_back({float(std::atof(v.c_str())), v.substr(p + 1)}); }
         else if (o == "--second") { int sw = 0, sh = 0; float k = 1, dpi = 160, own = 160; if (std::sscanf(next().c_str(), "%dx%d@%f/%f/%f", &sw, &sh, &k, &dpi, &own) >= 2) second_fake(sw, sh, k, dpi, own); } // and how fine it is, and the main one
         else if (o == "--scale") ui_scale = float(std::atof(next().c_str())); // as if the display had this one
-        else if (o == "--touch") a.as_touch = true;
+        else if (o == "--cut") { SDL_FRect c{}; float r = 0; std::sscanf(next().c_str(), "%f,%f,%f,%f/%f", &c.x, &c.y, &c.w, &c.h, &r); a.cuts = {c}; a.corner = r; } // a camera there, and round corners
+        else if (o == "--keyboard") { if (!keyboard_test(next())) std::fprintf(stderr, "--keyboard mac|pc,ansi|iso|jis,us|gb|de|fr\n"); }
+        else if (o == "--touch") a.as_touch = true, a.show_keys = false;
         else if (o == "--back-key") a.back_key = true;
         else if (o == "--timing") a.timing = true;
         else if (o == "--theme") { const auto v = next(); a.mode_fixed = true; a.mode = v == "light" ? Mode::Light : v == "dark" ? Mode::Dark : Mode::System; }
@@ -476,6 +478,7 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(std::filesystem::u8path(a.pref + "thumbs"), ec);
     std::filesystem::create_directories(std::filesystem::u8path(a.pref + "states"), ec);
     a.load_settings();
+    if (a.tour == ui::App::Tour::Art) a.save_settings(); // closed in between, the first start goes on with it
     a.controls.load(a.pref + "controls.txt");
     a.apply_mode();
 #ifdef __ANDROID__
@@ -525,15 +528,18 @@ int main(int argc, char** argv) {
         a.where = [&] { return splash && !splash->gone() ? "splash" : play ? play->page() : lib.page(); };
         uint64_t last = SDL_GetTicksNS();
         const uint64_t begun = last;
-        // SDL tells only watchers about going to and coming from the background; these events are never in the queue.
+        // SDL tells only watchers about going to and coming from the background and about little memory; these events are never in the queue.
         // Android may also end the app any time after the first, so the game is saved right then.
         static App* app = &a;
         static std::atomic<bool> away{false}; // iOS: nothing may be drawn, and the app is stopped soon
         away = false;
+        static std::atomic<bool> low{false}; // little memory: for the next round, as this may come in the middle of a picture
+        low = false;
         struct Watch { static bool SDLCALL saved(void* p, SDL_Event* e) {
             auto& play = *static_cast<std::unique_ptr<PlayScreen>*>(p);
             if ((e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_DID_ENTER_FOREGROUND) && play) play->event(*e);
             else if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) { PlayScreen::forget(*app); }
+            if (e->type == SDL_EVENT_LOW_MEMORY) low = true;
             if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) app->redraw(60); // the system may still be replacing the window
 #ifdef GW_IOS
             if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) { away = true; app->save_settings(); }
@@ -645,7 +651,6 @@ int main(int argc, char** argv) {
             }
             switch (e.type) {
             case SDL_EVENT_QUIT: run = false; return;
-            case SDL_EVENT_LOW_MEMORY: PlayScreen::forget(a); break; // not again until another game is highlighted
             case SDL_EVENT_SYSTEM_THEME_CHANGED: a.apply_mode(); return;
             case SDL_EVENT_JOYSTICK_ADDED: map_unknown(e.jdevice.which); return;
             case SDL_EVENT_GAMEPAD_ADDED: if (!SDL_GetGamepadFromID(e.gdevice.which)) if (auto* pad = SDL_OpenGamepad(e.gdevice.which)) {
@@ -659,6 +664,7 @@ int main(int argc, char** argv) {
 #ifndef GW_IOS // it may report one that nobody holds: wait until it is used
                 if (!App::real_pad(e.gdevice.which)) return;
                 a.last_pad = e.gdevice.which;
+                a.keys_last = false;
 #endif
                 if (a.started) a.say(std::string(SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "Controller") + " connected.");
             } return;
@@ -670,6 +676,7 @@ int main(int argc, char** argv) {
                 if (real) a.say("Controller disconnected.");
             } break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION: { // in menus the stick works like the D-pad
+                if (std::abs(int(e.gaxis.value)) > kPress) a.keys_last = false;
                 if ((play || lib.editing()) && !a.panel) break;
                 const bool x = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX;
                 if (!x && e.gaxis.axis != SDL_GAMEPAD_AXIS_LEFTY) return;
@@ -719,9 +726,12 @@ int main(int argc, char** argv) {
                 lifted |= phase == 2;
                 break;
             }
+            case SDL_EVENT_KEYMAP_CHANGED: a.second_dirty = true; break; // the letters in the keyboard guide
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN: a.keys_last = false; break;
             case SDL_EVENT_KEY_DOWN:
+                a.keys_last = true;
                 if (!play && !a.panel && !a.asks.empty() && e.key.scancode == SDL_SCANCODE_AC_BACK) { a.answer(""); return; }
-                if (!play && !a.panel && a.asks.empty() && !lib.settings_open() && e.key.scancode == SDL_SCANCODE_AC_BACK) { SDL_MinimizeWindow(a.window); return; }
+                if (!play && !a.panel && a.asks.empty() && !lib.settings_open() && !lib.tour_back() && e.key.scancode == SDL_SCANCODE_AC_BACK) { SDL_MinimizeWindow(a.window); return; }
                 if (e.key.scancode == SDL_SCANCODE_F2 && !e.key.repeat) { a.next_mode(); return; }
                 if (e.key.scancode == SDL_SCANCODE_F11) { SDL_SetWindowFullscreen(a.window, !(SDL_GetWindowFlags(a.window) & SDL_WINDOW_FULLSCREEN)); return; }
                 break;
@@ -740,6 +750,7 @@ int main(int argc, char** argv) {
             if (idle && !hidden && SDL_WaitEventTimeout(&e, play ? 8 : 33)) handle(e);
             while (run && SDL_PollEvent(&e)) handle(e);
             if (!run) break; // on Android there is nothing left to draw on
+            if (low.exchange(false)) { PlayScreen::forget(a); if (play) play->slim(); } // not loaded ahead again until another game is highlighted
             if (a.dismissed && a.dismissed == a.modal.id) { if (a.panel) a.leave_panel(); else if (play) play->leave(); else lib.leave(); }
             a.dismissed = 0;
             if (!a.panel && !(play ? play->in_menu() : lib.settings_open())) a.modal.id = 0;
@@ -772,15 +783,18 @@ int main(int argc, char** argv) {
                     when = -1;
                     continue;
                 }
-                if (name == "away" || name == "back") { // as SDL reports it on Android
+                if (name == "away" || name == "back" || name == "low") { // as SDL reports it on Android
                     SDL_Event l{};
-                    l.type = name == "away" ? SDL_EVENT_WILL_ENTER_BACKGROUND : SDL_EVENT_DID_ENTER_FOREGROUND;
+                    l.type = name == "away" ? SDL_EVENT_WILL_ENTER_BACKGROUND : name == "low" ? SDL_EVENT_LOW_MEMORY : SDL_EVENT_DID_ENTER_FOREGROUND;
                     Watch::saved(&play, &l);
                     when = -1;
                     continue;
                 }
                 if (name == "spots") { std::printf("SPOTS %s:%s\n", start.c_str(), play ? play->spots().c_str() : ""); std::fflush(stdout); when = -1; continue; }
+                if (name == "menuopen" && play) { std::printf("%s\n", play->menu_where().c_str()); when = -1; continue; }
+                if (name == "tour") { std::printf("%s\n", lib.tour_test().c_str()); when = -1; continue; }
                 if (name.rfind("helpertest", 0) == 0) { std::printf("%s: %s\n", play ? start.c_str() : "list", (play ? play->helper_test() : lib.helper_test(name.size() > 11 ? name.substr(11) : "")).c_str()); std::fflush(stdout); when = -1; continue; }
+                if (name == "bodies") { std::printf("%s: %s\n", start.c_str(), play ? play->bodies().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "sizes") { std::printf("%s: %s\n", start.c_str(), play ? play->sizes().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "heldtest") { std::printf("%s: %s\n", start.c_str(), play ? play->held_test().c_str() : "no game"); std::fflush(stdout); when = -1; continue; }
                 if (name == "where") { std::printf("%s%s\n", (play ? play->where() : lib.where()).c_str(), a.panel ? (" panel:" + a.panel->title).c_str() : ""); std::fflush(stdout); when = -1; continue; }
@@ -884,10 +898,16 @@ int main(int argc, char** argv) {
             SDL_GetRenderOutputSize(a.r, &iw, &ih);
             const float scale = ui_scale > 0 ? ui_scale : std::max(.5f, SDL_GetWindowDisplayScale(a.window));
             SDL_Rect now_room{0, 0, iw, ih};
+#ifdef __ANDROID__
+            if (android_cuts(a.cuts, a.corner)) a.redraw();
+#endif
 #ifdef GW_IOS
             if (away) { SDL_Delay(16); continue; }
             SDL_SetRenderViewport(a.r, nullptr);
-            if (SDL_Rect safe; SDL_GetRenderSafeArea(a.r, &safe) && safe.w > 0 && safe.h > 0) now_room = safe;
+            if (SDL_Rect safe; SDL_GetRenderSafeArea(a.r, &safe) && safe.w > 0 && safe.h > 0) {
+                now_room = safe;
+                if (play && play->full_height()) now_room.y = 0, now_room.h = ih;
+            }
             SDL_SetRenderViewport(a.r, &now_room);
 #endif
             if (std::memcmp(&room, &now_room, sizeof room) || a.w != float(room.w) || a.h != float(room.h) || a.s != scale) a.redraw();
@@ -895,6 +915,7 @@ int main(int argc, char** argv) {
             a.w = float(room.w); a.h = float(room.h);
             a.window_w = a.w; a.window_h = a.h;
             a.s = scale; a.window_s = scale;
+            a.leave_second(play ? play->lets_go() : a.usual[0].beside == App::Beside::Apps && a.usual[1].beside == App::Beside::Apps);
             a.poll_second();
             a.settle();
             if (a.page_waits()) a.redraw();
@@ -952,6 +973,9 @@ int main(int argc, char** argv) {
             }
             const uint64_t t_draw = SDL_GetTicksNS();
             SDL_RenderPresent(a.r);
+#ifdef __ANDROID__
+            if (drawn == 1) android_shown();
+#endif
             a.page_drawn_at(drawn_page);
             if (const uint64_t t_end = SDL_GetTicksNS(); a.timing && play && t_end - now > 50000000)
                 SDL_Log("slow frame at %.2f s: background results %.0f ms, drawing %.0f ms, display %.0f ms", t, (t_jobs - now) / 1e6, (t_draw - t_jobs) / 1e6, (t_end - t_draw) / 1e6);

@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- ES-DE's own entry for Game & Watch (ES-DE, MIT licence), with Beep & Watch added first. Goes into ES-DE/custom_systems -->
+<systemList>
+    <system>
+        <name>gameandwatch</name>
+        <fullname>Nintendo Game and Watch</fullname>
+        <path>%ROMPATH%/gameandwatch</path>
+        <extension>.mgw .MGW .7z .7Z .zip .ZIP</extension>
+        <command label="Beep &amp; Watch (Standalone)">%EMULATOR_BEEPWATCH% --fullscreen %ROM%</command>
+        <command label="MAME - Current">%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/mame_libretro.so %ROM%</command>
+        <command label="MAME Local Artwork (Standalone)">%STARTDIR%=~/.mame %EMULATOR_MAME% -artpath %ROMPATH%/gameandwatch/artwork -rompath %GAMEDIR%\;%ROMPATH%/gameandwatch %BASENAME%</command>
+        <command label="MAME (Standalone)">%STARTDIR%=~/.mame %EMULATOR_MAME% -rompath %GAMEDIR%\;%ROMPATH%/gameandwatch %BASENAME%</command>
+        <command label="Handheld Electronic (GW)">%EMULATOR_RETROARCH% -L %CORE_RETROARCH%/gw_libretro.so %ROM%</command>
+        <platform>gameandwatch</platform>
+        <theme>gameandwatch</theme>
+    </system>
+</systemList>

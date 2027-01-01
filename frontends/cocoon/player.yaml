@@ -1,0 +1,5 @@
+  - name: Beep & Watch
+    app: app.beepwatch/.GwActivity
+    action: view
+    game: uri
+    files: [zip]

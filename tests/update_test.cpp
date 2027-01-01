@@ -16,6 +16,7 @@ int main(int argc, char** argv) {
     const auto less = [](const char* a, const char* b) { const auto x = parse_version(a), y = parse_version(b); return x.valid && y.valid && compare(x, y) < 0 && compare(y, x) > 0; };
     expect(less("v0.0.2-alpha", "v0.0.10-alpha") && less("0.0.1-alpha", "v0.0.2-alpha") && less("v0.9.9", "v0.10.0") && less("v0.0.99", "v1.0.0"), "numbers by value");
     expect(less("v0.0.2-alpha", "v0.0.2") && less("v0.0.2", "v0.0.3-alpha") && less("v0.0.2-alpha", "v0.0.2-alpha.2") && less("v0.0.2-alpha.2", "v0.0.2-alpha.10") && less("v0.0.2-alpha", "v0.0.2-beta"), "suffixes");
+    expect(less("0.0.8-alpha", "v0.1.0-beta") && less("0.0.8", "v0.1.0-beta") && less("0.1.0-beta", "v0.1.0") && less("0.1.0-beta", "v0.1.0-beta.2") && less("0.1.0-beta.2", "v0.1.0") && less("0.1.0-beta", "v0.1.1-beta"), "alpha, beta, final");
     expect(compare(parse_version("v0.0.2-alpha"), parse_version("0.0.2-alpha")) == 0, "with and without v");
     for (const char* t : {"", "v", "1", "1.2", "1.2.x", "v1.2.3.4", "v1.2.3-", "v1.2.3 alpha", "v1.2.3-a/b", "-1.0.0", "v99999999.0.0"}) expect(!parse_version(t).valid, std::string("not a version: \"") + t + "\"");
     // SHA-256: the standard's own examples

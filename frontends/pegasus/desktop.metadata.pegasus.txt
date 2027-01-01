@@ -1,0 +1,4 @@
+collection: Game & Watch
+shortname: gameandwatch
+extension: zip
+launch: BeepWatch --fullscreen "{file.path}"

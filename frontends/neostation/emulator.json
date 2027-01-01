@@ -1,0 +1,23 @@
+{
+  "name": "Beep & Watch",
+  "unique_id": "gw.app.beepwatch",
+  "description": "Game & Watch emulator with two-screen support. Supported extensions: zip.",
+  "is_retroachievements_compatible": false,
+  "platforms": {
+    "android": {
+      "launch_arguments": "-n app.beepwatch/.GwActivity -a android.intent.action.VIEW -d \"{file.localuri}\""
+    },
+    "windows": {
+      "executable": "BeepWatch.exe",
+      "args": "--fullscreen \"{file.path}\""
+    },
+    "linux": {
+      "executable": "BeepWatch",
+      "args": "--fullscreen \"{file.path}\""
+    },
+    "macos": {
+      "executable": "BeepWatch.app",
+      "args": "--fullscreen \"{file.path}\""
+    }
+  }
+}

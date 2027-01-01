@@ -10,6 +10,7 @@ DrRetroMod.
 
 Not covered by this notice:
 
+- The files in frontends/, which anyone may copy, change and include in a front end.
 - The files in core/, import/artwork.cpp and import/lcd.cpp, which are built on
   MAME (BSD-3-Clause), and everything in third_party/. They keep their own
   licences, listed in third_party/LICENSES.md.

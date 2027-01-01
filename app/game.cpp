@@ -11,10 +11,9 @@ namespace ui {
 namespace {
 #include "hotspots.inc"
 #include "shells.inc"
-#include "cuts.inc"
 }
 
-// Whether a list as in cuts.inc names this game; an empty one is for all.
+// Whether a list as in hotspots.inc names this game; an empty one is for all.
 bool named(const char* games, const char* id) {
     const std::string all = " " + std::string(games) + " ";
     return !*games || all.find(" " + std::string(std::strncmp(id, "gnw_", 4) ? id : id + 4) + " ") != std::string::npos;
@@ -195,6 +194,7 @@ void load_view_images(GameData& d, const std::string& art_zip, int quality, cons
         for (size_t i; (i = next++) < all.size() && !(stop && *stop);) {
             const auto file = zip ? zip->read(all[i].name) : std::nullopt;
             all[i].ok = file && gw::decode_image(*file, all[i].img, quality);
+            if (all[i].ok && !d.own_labels) translate_labels(*d.info, all[i].name, all[i].img);
         }
     };
     std::vector<std::future<void>> more;
@@ -221,6 +221,12 @@ void load_views(GameData& d, const std::string& art_zip) {
     // drop items for screens that do not exist
     for (auto& v : d.views)
         v.items.erase(std::remove_if(v.items.begin(), v.items.end(), [&](const gw::LayoutItem& i) { return i.screen >= g.screen_count; }), v.items.end());
+    // The pack for Squish has Game A and Game B the wrong way round: its first picture is of the upper button, Game A, but shown for the other one
+    if (std::string(g.id) == "gnw_squish") for (auto& v : d.views) {
+        const auto is = [&](const gw::LayoutItem& i, const char* n, int mask) { return i.port == 1 && i.mask == mask && i.image.find(n) != std::string::npos; };
+        if (std::none_of(v.items.begin(), v.items.end(), [&](const auto& i) { return is(i, "Grey-Flat-1", 4); })) continue; // a pack that has it right
+        for (auto& i : v.items) if (is(i, "Grey-Flat-1", 4)) i.mask = 2; else if (is(i, "Grey-Flat-2", 2)) i.mask = 4;
+    }
     d.views.push_back(gw::plain_view(g));
 }
 
@@ -258,13 +264,14 @@ std::unique_ptr<GameData> load_rom(const gw::GameInfo& g, const std::string& rom
         // two-screen games are half size in MAME; draw them at full detail
         const int k = g.screens[i].h < 800 && g.screen_count > 1 ? 2 : 1;
         d->panels.push_back(gw::LcdPanel::build(rs->svgs[i], g.screens[i].w * k, g.screens[i].h * k));
-        if (!d->panels.back() || !d->panels.back()->segment_count()) { d->error = "The LCD graphics could not be read"; return d; }
+        if (!d->panels.back() || !d->panels.back()->segment_count()) { d->error = "The screen pictures could not be read"; return d; }
     }
     return d;
 }
 
-std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& rom_zip, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only, bool still) {
+std::unique_ptr<GameData> load_game(const gw::GameInfo& g, const std::string& rom_zip, const std::string& art_zip, const std::string& view_name, int quality, bool screen_only, bool still, bool own_labels) {
     auto d = load_rom(g, rom_zip);
+    d->own_labels = own_labels;
     if (d->error.empty()) load_art(*d, art_zip, view_name, quality, screen_only, still);
     return d;
 }
@@ -297,6 +304,31 @@ void GameView::work() {
     measure(nullptr);
     if (!is_screen_view(data->views[size_t(data->view)])) for (int i = 0; i < int(openings_.size()); i++) middle(nullptr, i);
     make_edge(nullptr);
+    find_body();
+}
+
+// The first and the last row and column with something of the unit itself, round ends and feet too: a shadow is not opaque.
+void GameView::find_body() {
+    body_ = {};
+    if (data->info->screen_count > 1 || is_screen_view(data->views[size_t(data->view)])) return;
+    const auto b = bounds();
+    const float k = 1600 / std::max(b.w, b.h);
+    const int w = std::max(1, int(b.w * k)), h = std::max(1, int(b.h * k));
+    const auto px = compose(b, w, h, false, true);
+    std::vector<int> rows(size_t(h), 0), columns(size_t(w), 0);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[(size_t(y) * w + x) * 4 + 3] >= 250) { rows[size_t(y)]++; columns[size_t(x)]++; }
+    const auto ends = [](const std::vector<int>& n) {
+        const int most = *std::max_element(n.begin(), n.end());
+        int a = 0, z = int(n.size());
+        while (a < z && n[size_t(a)] * 40 < most) a++;
+        while (z > a && n[size_t(z - 1)] * 40 < most) z--;
+        return std::make_pair(a, z);
+    };
+    const auto [top, bottom] = ends(rows);
+    const auto [left, right] = ends(columns);
+    if (bottom - top < h / 2 || right - left < w / 2) return; // no such picture
+    const float s = std::min(w / b.w, h / b.h), ox = (w - b.w * s) / 2, oy = (h - b.h * s) / 2;
+    body_ = {b.x + (left - ox) / s, b.y + (top - oy) / s, (right - left) / s, (bottom - top) / s};
 }
 
 std::unique_ptr<GameView> GameView::handed() {
@@ -310,6 +342,7 @@ std::unique_ptr<GameView> GameView::handed() {
     v->halo_px_ = std::move(halo_px_);
     v->alike_ = alike_;
     v->openings_ = openings_;
+    v->body_ = body_;
     return v;
 }
 
@@ -1025,46 +1058,6 @@ void GameView::draw_pressed(Gfx& g, SDL_FRect box, const gw::RectF& cut) {
     only_ = false;
     edge = rim;
     hits_ = keep;
-}
-
-std::vector<Plate> GameView::plates(bool panels) const {
-    const auto& info = *data->info;
-    const gw::RectF* unit = unit_box();
-    if (!unit || unit->h <= 0) return {};
-    const auto all = places();
-    std::vector<bool> on(info.input_count);
-    std::vector<Plate> r;
-    // Takes this piece if it has any button that is not on one yet
-    const auto add = [&](Cut kind) {
-        for (auto& c : kCuts) {
-            if (c.kind != kind || std::fabs(unit->w / unit->h / c.shape - 1) > .03f || !named(c.games, info.id)) continue;
-            const gw::RectF cut{unit->x + unit->w * c.x0, unit->y + unit->h * c.y0, unit->w * (c.x1 - c.x0), unit->h * (c.y1 - c.y0)};
-            bool news = false;
-            for (auto& h : all) {
-                const float x = h.box.x + h.box.w / 2, y = h.box.y + h.box.h / 2;
-                if (x < cut.x || x > cut.x + cut.w || y < cut.y || y > cut.y + cut.h || on[h.input]) continue;
-                on[h.input] = news = true;
-            }
-            if (news || (panels && (kind == Cut::PanelL || kind == Cut::PanelR))) r.push_back({kind, cut, (c.x0 + c.x1) / 2});
-            return;
-        }
-    };
-    add(panels ? Cut::PanelL : Cut::Left);
-    add(panels ? Cut::PanelR : Cut::Right);
-    add(Cut::Small);
-    add(Cut::Small2);
-    for (int i = 0; i < info.input_count; i++) if (info.inputs[i].action < gw::Action::Alarm && !on[i]) return {};
-    return r;
-}
-
-void GameView::draw_plate(Gfx& g, SDL_FRect box, const gw::RectF& cut, float radius, Color around) {
-    const auto keep = hits_; // those of the whole unit, which may be shown as well
-    const Color rim = edge;
-    edge.a = 0;
-    draw_part(g.sdl(), box, cut, true);
-    edge = rim;
-    hits_ = keep;
-    g.corners(box, radius, around);
 }
 
 // True when everything needed to play can be pressed on the unit itself (ACL and Alarm aside).

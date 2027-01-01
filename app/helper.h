@@ -4,7 +4,10 @@
 #include "controls.h"
 #include "gfx.h"
 #include <array>
+#include <map>
 #include <set>
+#include <string>
+#include <vector>
 
 namespace ui {
 
@@ -18,6 +21,11 @@ struct Helper {
     std::vector<Own> row;                     // the app's own, for the row at the bottom: Back: Menu. src 0: not a button of the controller
     std::string key() const;                  // the same for two that look the same
 };
+constexpr int kGuideQuiet = 99; // Game A, Game B and Time: the same colour as the app's own buttons
+struct GuideLook { Color body, edge, off, off_ink, stick, quiet; };
+const GuideLook& guide_look();
+Color guide_colour(int colour, bool down); // see Helper::Use
+std::map<int, Helper::Use> guide_uses(const gw::GameInfo& g, const std::vector<int>& slots, const std::map<int, std::vector<int>>& bound, bool players);
 struct HelperCheck { // what was drawn, for tests
     struct Text { std::string what; SDL_FRect box; bool on; };  // on: on a button
     struct Part { std::string what; SDL_FRect box; float radius; };
