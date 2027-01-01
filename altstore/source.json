@@ -52,6 +52,16 @@
       ],
       "versions": [
         {
+          "version": "0.1.1",
+          "buildVersion": "0.1.1",
+          "marketingVersion": "0.1.1 beta",
+          "date": "2027-01-01",
+          "localizedDescription": "New app icon with dark, clear and tinted versions, touch buttons that are there as soon as you turn the phone, and clearer messages about game files.",
+          "downloadURL": "https://github.com/DrRetroMod/Beep-and-Watch/releases/download/v0.1.1-beta/BeepWatch-0.1.1-beta-ios.ipa",
+          "size": 6497370,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.1.0",
           "buildVersion": "0.1.0",
           "marketingVersion": "0.1.0 beta",

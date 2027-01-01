@@ -59,8 +59,8 @@ add_custom_command(OUTPUT "${NOTICES}"
   DEPENDS tools/embed.cmake LICENSE third_party/LICENSES.md VERBATIM)
 set(PICTURES "${CMAKE_CURRENT_BINARY_DIR}/gen/pictures.inc")
 add_custom_command(OUTPUT "${PICTURES}"
-  COMMAND ${CMAKE_COMMAND} "-DOUT=${PICTURES}" "-DFILES=kIcon|icon.png;kArc1|arc-1.png;kArc2|arc-2.png;kArc3|arc-3.png;kArcsSmall|arcs-small.png" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed.cmake"
-  DEPENDS tools/embed.cmake assets/icon.png assets/arc-1.png assets/arc-2.png assets/arc-3.png assets/arcs-small.png VERBATIM)
+  COMMAND ${CMAKE_COMMAND} "-DOUT=${PICTURES}" "-DFILES=kIcon|icon.png;kIconDark|icon-dark.png;kArc1|arc-1.png;kArc2|arc-2.png;kArc3|arc-3.png;kArcsSmall|arcs-small.png" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed.cmake"
+  DEPENDS tools/embed.cmake assets/icon.png assets/icon-dark.png assets/arc-1.png assets/arc-2.png assets/arc-3.png assets/arcs-small.png VERBATIM)
 
 set(APP app/main.cpp app/app.cpp app/library.cpp app/tour.cpp app/play.cpp app/pieces.cpp app/plain.cpp app/pictures.cpp app/face.cpp app/rounds.cpp app/menu.cpp app/screens.cpp app/settings.cpp app/controls.cpp app/helper.cpp app/keyboard.cpp app/game.cpp app/labels.cpp app/gfx.cpp app/icons.cpp app/second.cpp app/clock.cpp app/runner.cpp app/import.cpp app/launch.cpp app/splash.cpp app/update.cpp app/updates.cpp "${FONTS}" "${PICTURES}" "${NOTICES}")
 # Finished surfaces on disk are good only for the code and the tables that made them
@@ -86,19 +86,44 @@ if(ANDROID)
   target_link_libraries(beepwatch PRIVATE android log)
 else()
   set(PLIST assets/Info.plist.in)
+  set(ICONS "${CMAKE_CURRENT_BINARY_DIR}/app-icon")
   if(IOS)
     set(PLIST assets/ios/Info.plist.in)
     set(GW_IOS_PLATFORM iPhoneOS)
     if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
       set(GW_IOS_PLATFORM iPhoneSimulator)
     endif()
-    file(GLOB ICON assets/ios/*.png)
-    set_source_files_properties(${ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    string(TOLOWER ${GW_IOS_PLATFORM} ICON_FOR)
+    set(ICON_DEVICES --target-device iphone --target-device ipad)
+    set(ICON "${ICONS}/Assets.car" "${ICONS}/AppIcon60x60@2x.png" "${ICONS}/AppIcon76x76@2x~ipad.png") # the pictures: for iOS before 18
     set_source_files_properties(app/platform_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-std=c++17")
     list(APPEND APP app/platform_ios.mm)
   elseif(APPLE)
     list(APPEND APP app/keys_mac.cpp)
-    set(ICON assets/icon.icns)
+    set(ICON_FOR macosx)
+    set(ICON_DEVICES --target-device mac)
+    set(ICON "${ICONS}/Assets.car")
+  endif()
+  if(APPLE)
+    # Assets.car holds the icon for light, dark and one colour. Made by Xcode 26 or later; without it a Mac shows icon.icns, which is light
+    execute_process(COMMAND xcrun actool --version OUTPUT_VARIABLE ACTOOL ERROR_QUIET)
+    string(REGEX MATCH "short-bundle-version</key>[^<]*<string>([0-9]+)" ACTOOL "${ACTOOL}")
+    if(CMAKE_MATCH_1 GREATER_EQUAL 26)
+      file(GLOB ICON_PARTS CONFIGURE_DEPENDS assets/AppIcon.icon/*.json assets/AppIcon.icon/Assets/*)
+      add_custom_command(OUTPUT ${ICON}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${ICONS}"
+        COMMAND xcrun actool "${CMAKE_CURRENT_SOURCE_DIR}/assets/AppIcon.icon" --compile "${ICONS}" --platform ${ICON_FOR}
+          --minimum-deployment-target ${CMAKE_OSX_DEPLOYMENT_TARGET} ${ICON_DEVICES}
+          --app-icon AppIcon --output-partial-info-plist "${ICONS}/icons.plist" --warnings --errors
+        DEPENDS ${ICON_PARTS} VERBATIM)
+    elseif(IOS)
+      message(FATAL_ERROR "The iPhone and iPad app needs Xcode 26 or later")
+    else()
+      set(ICON)
+    endif()
+    if(NOT IOS)
+      list(APPEND ICON assets/icon.icns)
+    endif()
     set_source_files_properties(${ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   endif()
   if(WIN32)

@@ -5,15 +5,23 @@
   </picture>
 </p>
 
-Beep & Watch is an emulator for Game & Watch handhelds (1980 to 1991). It emulates the Sharp chip inside them and runs the original program, so the games play, sound and keep time as the real units did. The LCD is drawn inside your artwork of the device, on one screen or two.
+Beep & Watch is an emulator for Game & Watch handhelds (1980 to 1991). It emulates the Sharp chip inside them and runs the original program, so the games play, sound and keep time as the real units did. The LCD is drawn inside your artwork of the device.
 
-**No games or artwork are included.** You need your own MAME-format game zips (ROMs), and artwork zips for the device around the screen and the touch buttons made from it. **[Which ROMs and artwork work best](#roms-and-artwork)**
+It runs on Android, iPhone, iPad, Mac, Windows and Linux: on phones, tablets and computers with one display, and on handhelds with two.
+
+**No games or artwork are included.** You need your own game zips (ROMs), and artwork zips for the device around the screen and the touch buttons made from it. **[Which ROMs and artwork work best](#roms-and-artwork)**
 
 <p align="center">
-  <img src="docs/screenshots/touch-dkong.webp" width="32%" alt="Donkey Kong: the upper screen on the top display, the lower screen and touch buttons on the bottom one">
-  <img src="docs/screenshots/one-octopus.webp" width="32%" alt="Octopus on the top display, its buttons on the bottom one">
-  <img src="docs/screenshots/touch-zelda.webp" width="32%" alt="Zelda: the upper screen on the top display, the lower screen and touch buttons on the bottom one">
+  <img src="docs/screenshots/up-dkong.webp" width="19%" alt="Donkey Kong on a phone held upright, both screens with the touch buttons below">
+  <img src="docs/screenshots/up-octopus.webp" width="19%" alt="Octopus on a phone held upright">
+  <img src="docs/screenshots/touch-zelda.webp" width="38.6%" alt="Zelda on a device with two displays: the upper screen on the top one, the lower screen and touch buttons on the bottom one">
+  <img src="docs/screenshots/up-mmousep.webp" width="19%" alt="Mickey Mouse (Panorama Screen) on a phone held upright">
 </p>
+<p align="center">
+  <img src="docs/screenshots/side-dkjr.webp" width="53%" alt="Donkey Kong Jr. on a phone held sideways, touch buttons on both sides">
+  <img src="docs/screenshots/wide-mariotj.webp" width="43.5%" alt="Mario the Juggler on a wide screen, played with a controller or keyboard">
+</p>
+<p align="center"><sub>On a phone held upright or sideways, on a device with two displays, and on a wide screen with a controller or keyboard</sub></p>
 
 Up to version 0.0.4 the app was called Crystal32. See [Coming from Crystal32](#coming-from-crystal32).
 
@@ -26,7 +34,7 @@ Beep & Watch is made and tested with these two packs, for all 56 games:
 
 A thank you to Mickaël Isman, whose work on these sets makes getting the games and their artwork running together so much easier.
 
-You have to bring the packs yourself: the project does not contain them and cannot help you find them. Other MAME artwork may work as well, but the touch buttons and the device around the screen are fitted to this one. MAME's `cfg` files are not needed.
+You have to bring the packs yourself: the project does not contain them and cannot help you find them. Beep & Watch is its own emulator, not MAME, but it reads the same game and artwork files. Other artwork made for MAME may work as well, but the touch buttons and the device around the screen are fitted to this one. MAME's `cfg` files are not needed.
 
 The artwork is mostly by **Lee Robson (hydef)**, with scans by **Henrik Algestam** and **Sean Riddle** and work by **DarthMarino** and others. The readme in each file names its makers. They made it for personal use and do not agree to it being sold.
 
@@ -38,6 +46,7 @@ The artwork is mostly by **Lee Robson (hydef)**, with scans by **Henrik Algestam
 - Whole device, or only its screen, cut out cleanly without the frame
 - A drawing of your controller, or on a computer of your keyboard, shows what each button does
 - A short first start that helps you add your games and artwork
+- One display: held upright or sideways with touch buttons, or the whole display for the game with a controller or keyboard
 - Two displays: the game on one, a controller cut from your artwork of the device on all of the other. Fold-out units can also be split at the hinge
 - Nothing but the game while playing; everything else is in a menu that pauses it
 - Keyboard, controller, mouse and touch; every key and button can be changed
@@ -49,7 +58,59 @@ The artwork is mostly by **Lee Robson (hydef)**, with scans by **Henrik Algestam
 
 All pictures are from the app, with games being played. The artwork of the devices is not part of the app: it is from the pack named under [ROMs and artwork](#roms-and-artwork), by the people credited there.
 
-### Two screens
+### One display, held upright
+
+<p align="center">
+  <img src="docs/screenshots/up-dkong.webp" width="19%" alt="Donkey Kong on a phone">
+  <img src="docs/screenshots/up-octopus.webp" width="19%" alt="Octopus on a phone">
+  <img src="docs/screenshots/up-zelda.webp" width="19%" alt="Zelda on a phone">
+  <img src="docs/screenshots/up-dkjr.webp" width="19%" alt="Donkey Kong Jr. on a phone">
+  <img src="docs/screenshots/up-mmousep.webp" width="19%" alt="Mickey Mouse (Panorama Screen) on a phone">
+</p>
+
+### One display, held sideways
+
+Most games with one screen come in two sizes. **Large** gives the picture more room, **Small** gives the touch buttons more. The app picks what suits the game, and you can change it.
+
+<p align="center">
+  <img src="docs/screenshots/side-octopus-large.webp" width="49%" alt="Octopus, Large">
+  <img src="docs/screenshots/side-octopus-small.webp" width="49%" alt="Octopus, Small">
+  <img src="docs/screenshots/side-egg-large.webp" width="49%" alt="Egg, Large">
+  <img src="docs/screenshots/side-egg-small.webp" width="49%" alt="Egg, Small">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/side-fire.webp" width="49%" alt="Fire on a phone held sideways">
+  <img src="docs/screenshots/side-dkjr.webp" width="49%" alt="Donkey Kong Jr. on a phone held sideways">
+  <img src="docs/screenshots/side-ball.webp" width="49%" alt="Ball on a phone held sideways">
+  <img src="docs/screenshots/side-judge.webp" width="49%" alt="Judge on a phone held sideways, with English labels">
+</p>
+
+Games with two screens have them stacked or side by side:
+
+<p align="center">
+  <img src="docs/screenshots/side-dkong-stacked.webp" width="49%" alt="Donkey Kong held sideways, screens stacked">
+  <img src="docs/screenshots/side-dkong-side.webp" width="49%" alt="Donkey Kong held sideways, screens side by side">
+</p>
+
+With a controller or a keyboard the picture has all the room: the game alone, the game with the device around it, or the whole device.
+
+<p align="center">
+  <img src="docs/screenshots/wide-octopus.webp" width="49%" alt="Octopus, the game with the device around it">
+  <img src="docs/screenshots/wide-mariotj.webp" width="49%" alt="Mario the Juggler, the game with the device around it">
+  <img src="docs/screenshots/wdev-manhole.webp" width="49%" alt="Manhole, the whole device">
+  <img src="docs/screenshots/wdev-mbaway.webp" width="49%" alt="Mario's Bombs Away, the whole device">
+</p>
+
+### Touch buttons made from the artwork
+
+There are no ready-made button pictures in the app. It finds the buttons, their labels, the logo and the colour of the case in your artwork of the device, cuts them out and lays them out over the whole display, so that every game has the controller it really had. See [Touch buttons](#touch-buttons).
+
+<p align="center">
+  <img src="docs/screenshots/touch-controllers.webp" width="98%" alt="The touch buttons of twelve games: Octopus, Fire Attack, Donkey Kong Jr., Climber, Snoopy, Popeye, Super Mario Bros., Crab Grab, Snoopy Tennis, Mickey Mouse, Boxing and Judge">
+</p>
+
+### Two displays
 
 Fold-out games open up like the original: the upper screen on the top display, the lower screen on the bottom one with the touch buttons below it. This is the standard on a device with two displays.
 
@@ -94,58 +155,6 @@ Games with one screen have it on the top display and their buttons on the bottom
 <p align="center">
   <img src="docs/screenshots/top-opanic.webp" width="32%" alt="Oil Panic, both screens on top">
   <img src="docs/screenshots/top-squish.webp" width="32%" alt="Squish, both screens on top">
-</p>
-
-### Touch buttons made from the artwork
-
-There are no ready-made button pictures in the app. It finds the buttons, their labels, the logo and the colour of the case in your artwork of the device, cuts them out and lays them out over the whole display, so that every game has the controller it really had. See [Touch buttons](#touch-buttons).
-
-<p align="center">
-  <img src="docs/screenshots/touch-controllers.webp" width="98%" alt="The touch buttons of twelve games: Octopus, Fire Attack, Donkey Kong Jr., Climber, Snoopy, Popeye, Super Mario Bros., Crab Grab, Snoopy Tennis, Mickey Mouse, Boxing and Judge">
-</p>
-
-### One screen, held upright
-
-<p align="center">
-  <img src="docs/screenshots/up-dkong.webp" width="19%" alt="Donkey Kong on a phone">
-  <img src="docs/screenshots/up-octopus.webp" width="19%" alt="Octopus on a phone">
-  <img src="docs/screenshots/up-zelda.webp" width="19%" alt="Zelda on a phone">
-  <img src="docs/screenshots/up-dkjr.webp" width="19%" alt="Donkey Kong Jr. on a phone">
-  <img src="docs/screenshots/up-mmousep.webp" width="19%" alt="Mickey Mouse (Panorama Screen) on a phone">
-</p>
-
-### One screen, held sideways
-
-Most games with one screen come in two sizes. **Large** gives the picture more room, **Small** gives the touch buttons more. The app picks what suits the game, and you can change it.
-
-<p align="center">
-  <img src="docs/screenshots/side-octopus-large.webp" width="49%" alt="Octopus, Large">
-  <img src="docs/screenshots/side-octopus-small.webp" width="49%" alt="Octopus, Small">
-  <img src="docs/screenshots/side-egg-large.webp" width="49%" alt="Egg, Large">
-  <img src="docs/screenshots/side-egg-small.webp" width="49%" alt="Egg, Small">
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/side-fire.webp" width="49%" alt="Fire on a phone held sideways">
-  <img src="docs/screenshots/side-dkjr.webp" width="49%" alt="Donkey Kong Jr. on a phone held sideways">
-  <img src="docs/screenshots/side-ball.webp" width="49%" alt="Ball on a phone held sideways">
-  <img src="docs/screenshots/side-judge.webp" width="49%" alt="Judge on a phone held sideways, with English labels">
-</p>
-
-Games with two screens have them stacked or side by side:
-
-<p align="center">
-  <img src="docs/screenshots/side-dkong-stacked.webp" width="49%" alt="Donkey Kong held sideways, screens stacked">
-  <img src="docs/screenshots/side-dkong-side.webp" width="49%" alt="Donkey Kong held sideways, screens side by side">
-</p>
-
-With a controller or a keyboard the picture has all the room: the game alone, the game with the device around it, or the whole device.
-
-<p align="center">
-  <img src="docs/screenshots/wide-octopus.webp" width="49%" alt="Octopus, the game with the device around it">
-  <img src="docs/screenshots/wide-mariotj.webp" width="49%" alt="Mario the Juggler, the game with the device around it">
-  <img src="docs/screenshots/wdev-manhole.webp" width="49%" alt="Manhole, the whole device">
-  <img src="docs/screenshots/wdev-mbaway.webp" width="49%" alt="Mario's Bombs Away, the whole device">
 </p>
 
 ### First start
@@ -228,12 +237,18 @@ The programs of the Table Top versions of Snoopy, Popeye and Donkey Kong Jr. hav
 
 ## Where it runs
 
-| System | State |
+| System | Tested on a real device |
 |---|---|
-| Mac (Apple and Intel, macOS 11 or later) | Works |
-| Android 8 or later, one or two screens | Works on a virtual device with two screens. Earlier versions were played on a real AYN Thor; this one has not been yet |
-| Windows 10 or later, Linux (64-bit Intel/AMD) | Builds and starts, checked on GitHub; no game has been played there yet |
-| iPhone and iPad, iOS 15 or later | Earlier versions ran in the iPhone simulator. This one is built but not tried yet, and none has been on a real device |
+| Android 8 or later, device with two displays | ✅ Yes |
+| Mac (Apple and Intel, macOS 11 or later) | ✅ Yes |
+| iPhone, iOS 15 or later | ✅ Yes |
+| Android phone or tablet | ⬜ Not yet |
+| iPad | ⬜ Not yet |
+| Foldable phones | ⬜ Not yet |
+| Windows 10 or later | ⬜ Not yet. It builds and starts, checked on GitHub |
+| Linux (64-bit Intel/AMD) | ⬜ Not yet. It builds and starts, checked on GitHub |
+
+If you try it on one of those not tested yet, please [tell us](https://github.com/DrRetroMod/Beep-and-Watch/issues) how it went.
 
 ## Getting started
 
@@ -392,7 +407,7 @@ Beep & Watch is the new name of Crystal32, from version 0.0.5 on.
 
 ## Artwork
 
-Press **Import artwork** in **Settings**, in the library or in a game. Choose one or more MAME artwork `.zip` files, or a folder of packs. On a computer you can also drop them on the window. Unpacked folders with a `.lay` file work too. Unpack `.7z` files first.
+Press **Import artwork** in **Settings**, in the library or in a game. Choose one or more artwork `.zip` files, or a folder of packs. On a computer you can also drop them on the window. Unpacked folders with a `.lay` file work too. Unpack `.7z` files first.
 
 - The app finds the game by the file name, then by the layout inside. If neither is clear, it asks.
 - An imported pack replaces the artwork in use. **Import artwork** in the game's Settings then offers the way back.
@@ -403,7 +418,7 @@ Press **Import artwork** in **Settings**, in the library or in a game. Choose on
 
 ### Mac
 
-Needs CMake and the Xcode command line tools. Everything else is in this folder.
+Needs CMake and the Xcode command line tools. Everything else is in this folder. With Xcode 26 or later installed, the app also gets its icon for dark mode.
 
 ```
 cmake -S . -B build/mac
@@ -426,7 +441,7 @@ Copy `android/app/build/outputs/apk/debug/app-debug.apk` to the device and open 
 
 ### iPhone and iPad
 
-Needs Xcode. `tools/make_ipa.sh` makes `build/BeepWatch.ipa`. It has no developer signature, so it cannot be opened directly on a device: install it with a tool that signs it with your own Apple ID. Choose your games folder in the app, or put the zips into the Beep & Watch folder in the Files app.
+Needs Xcode 26 or later. `tools/make_ipa.sh` makes `build/BeepWatch.ipa`. It has no developer signature, so it cannot be opened directly on a device: install it with a tool that signs it with your own Apple ID. Choose your games folder in the app, or put the zips into the Beep & Watch folder in the Files app.
 
 ### Windows and Linux
 

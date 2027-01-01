@@ -129,6 +129,10 @@ struct App {
 #endif
     std::vector<SDL_FRect> cuts;   // parts of the window that the camera takes away; Android
     float corner = 0;              // radius of the display's round corners
+    struct Turned { float w, h; std::vector<SDL_FRect> cuts; };
+    std::vector<Turned> turned;    // what the window will be when a phone or tablet is turned, as far as that is known
+    // whole: the window, in pixels; safe: what the camera and the system leave of it, the same as the window where that is not taken off
+    static std::vector<Turned> turns(float whole_w, float whole_h, SDL_FRect safe, const std::vector<SDL_FRect>& cuts, float point);
     bool fingers() const;          // there is nothing else to play with
     enum class Tour : uint8_t { None, Art, Look, Below, Menu }; // after the games were found
     Tour tour = Tour::None;        // the page of the first start to go on with
@@ -537,6 +541,7 @@ private:
     bool by_mouse_ = false, by_finger_ = false; // what was used last
     int sel_was_ = 0;
     Scroller scroll_;
+    struct { float w = 0, h = 0, row = 0, view = 0, at = -1, rel = 0; int cols = 1, game = 0; } place_; // the list as last drawn, and the game that keeps its height when the display is turned
     bool reveal_ = false;
     bool ready_ = false;
     HelperCheck* check_ = nullptr; // while testing
@@ -721,8 +726,11 @@ private:
     bool begun_ = false, guided_ = false; // the first picture was drawn; the controller guide was open
     bool coming_ = false, ready_ = false; // it has begun; nothing is missing
     float come_ = 0, wait_ = 0;    // how far it is, and for how long it has not begun
+    std::string turned_for_;       // what they have been made for
+    float turned_wait_ = 0;
     int ready_news_ = -1;          // ready_ is for this news_
     Texture before_[2];            // for each display
+    bool get_turned(float dt);     // has the surfaces made for when the display is turned
     int probe();                   // draws where nobody sees it; returns how many surfaces were not there
     void on_display(int display, const std::function<void()>& draw); // with its size
     void game_part(int display);   // what this one shows of the game
@@ -807,6 +815,7 @@ private:
     GameView* v_ = nullptr;                     // the view in use: of the whole unit or of the LCD alone
     GameView* unit_ = nullptr;                  // the whole unit, when v_ is the LCD alone and both are shown
     std::string error_, note_, rom_note_;
+    bool rom_older_ = false;
     float note_time_ = 0;
     bool sound_asked_ = false;                  // whether it could be opened
     std::unique_ptr<Runner> run_;               // the machine and its sound

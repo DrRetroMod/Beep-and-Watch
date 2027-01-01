@@ -8,6 +8,13 @@
 #include <cstring>
 
 namespace ui {
+// The name of a file, for messages. Android may give an address with the slashes written as %2F.
+static std::string name_of(const std::string& path) {
+    size_t at = 0;
+    for (const char* s : {"/", "\\", "%2F", "%2f", "%3A", "%3a"}) if (const auto i = path.rfind(s); i != std::string::npos) at = std::max(at, i + std::strlen(s));
+    return path.substr(at);
+}
+
 namespace {
 #include "hotspots.inc"
 #include "shells.inc"
@@ -204,7 +211,7 @@ void load_view_images(GameData& d, const std::string& art_zip, int quality, cons
     if (stop && *stop) return;
     for (auto& o : all) {
         if (o.ok) d.images[o.name] = std::move(o.img);
-        else if (d.warning.empty()) d.warning = "Artwork file " + o.name + " could not be read";
+        else if (d.warning.empty()) d.warning = "Artwork file " + o.name + " in " + name_of(art_zip) + " could not be read";
     }
 }
 
@@ -215,8 +222,8 @@ void load_views(GameData& d, const std::string& art_zip) {
         if (auto art = gw::Zip::open(art_zip)) {
             std::string err;
             d.views = gw::read_pack(*art, err);
-            if (d.views.empty()) d.warning = "Artwork not used: " + err;
-        } else d.warning = "The artwork zip could not be opened";
+            if (d.views.empty()) d.warning = "Artwork " + name_of(art_zip) + " not used: " + err;
+        } else d.warning = "Artwork " + name_of(art_zip) + " could not be opened";
     }
     // drop items for screens that do not exist
     for (auto& v : d.views)
@@ -248,13 +255,15 @@ void load_art(GameData& d, const std::string& art_zip, const std::string& view_n
 std::unique_ptr<GameData> load_rom(const gw::GameInfo& g, const std::string& rom_zip, const std::atomic<bool>* stop) {
     auto d = std::make_unique<GameData>();
     d->info = &g;
+    const std::string file = name_of(rom_zip);
     auto zip = gw::Zip::open(rom_zip);
-    if (!zip) { d->error = "The ROM zip could not be opened"; return d; }
-    auto rs = gw::load_romset(g, *zip, d->error);
-    if (!rs) { d->error = "ROM zip has a problem: " + d->error; return d; }
+    if (!zip) { d->error = file + " could not be opened"; return d; }
+    auto rs = gw::load_romset(g, *zip, d->error, file);
+    if (!rs) return d;
     d->rom_note = rs->warning;
+    d->rom_older = rs->older;
     d->machine = std::make_unique<gw::Machine>(g);
-    if (!d->machine->load(rs->rom, rs->melody)) { d->error = "The program ROM has the wrong size"; return d; }
+    if (!d->machine->load(rs->rom, rs->melody)) { d->error = std::string(g.rom) + " in " + file + " is the wrong size"; return d; }
     d->twin = std::make_unique<gw::Machine>(g);
     d->twin->load(rs->rom, rs->melody);
     d->trial = std::make_unique<gw::Machine>(g);
@@ -264,7 +273,7 @@ std::unique_ptr<GameData> load_rom(const gw::GameInfo& g, const std::string& rom
         // two-screen games are half size in MAME; draw them at full detail
         const int k = g.screens[i].h < 800 && g.screen_count > 1 ? 2 : 1;
         d->panels.push_back(gw::LcdPanel::build(rs->svgs[i], g.screens[i].w * k, g.screens[i].h * k));
-        if (!d->panels.back() || !d->panels.back()->segment_count()) { d->error = "The screen pictures could not be read"; return d; }
+        if (!d->panels.back() || !d->panels.back()->segment_count()) { d->error = std::string(g.screens[i].svg) + " in " + file + " could not be read"; return d; }
     }
     return d;
 }

@@ -186,6 +186,7 @@ const std::shared_ptr<PlayScreen::Pic>* PlayScreen::pic(const std::string& art, 
 
 struct PlayScreen::Loaded {
     std::string error, warning, rom_note, stamp;
+    bool rom_older = false;
     std::shared_ptr<GameData> game; // the first time
     std::vector<gw::View> views;
     std::vector<std::shared_ptr<Pic>> pics;
@@ -277,6 +278,7 @@ void PlayScreen::read_all(Loaded& out, App* app, const gw::GameInfo* info, const
         out.game = game.get();
         if (!out.game->error.empty()) { out.error = out.game->error; return; }
         out.rom_note = out.game->rom_note;
+        out.rom_older = out.game->rom_older;
         out.made = kept.get();
     }
 }
@@ -378,7 +380,8 @@ void PlayScreen::loaded(Loaded& got, const Look& l) {
     for (auto& [k, m] : got.made) made_[k] = m;
     if (!got.game) return;
     rom_note_ = got.rom_note;
-    if (!rom_note_.empty() && a_.noted.insert(game_.rom).second) { a_.save_settings(); if (note_time_ <= 0) note(rom_note_, 6); } // once; later in Settings
+    rom_older_ = got.rom_older;
+    if (!rom_note_.empty() && a_.noted.insert(game_.rom).second) { a_.save_settings(); if (note_time_ <= 0) note(rom_note_, 7); } // once; later in Settings
     base_ = std::make_unique<GameView>(std::make_unique<GameData>(std::move(*got.game)));
     base_->upload(a_.r);
     if (model_) { base_->update(a_.ghost); return; }
@@ -579,6 +582,30 @@ int PlayScreen::probe() {
     return missing_;
 }
 
+// Once the game is there, its surfaces for the other ways to hold a phone are made too, so that it has its buttons at once when it is turned.
+// True: something was looked at, so the next picture has to be drawn.
+bool PlayScreen::get_turned(float dt) {
+    if (!a_.handheld() || a_.dual() || kind() < 2 || a_.turned.empty() || !v_ || !error_.empty() || !coming_ || come_ < 1 || fade_ < 1 || around_fade_ < 1 || loading_ || making_ || !(look_now() == shown_)) { turned_wait_ = 0; return false; }
+    std::string now = std::to_string(looks_) + "/" + std::to_string(two_) + "/" + std::to_string(v_->data->view);
+    for (auto& t : a_.turned) {
+        now += " " + std::to_string(int(t.w)) + "x" + std::to_string(int(t.h));
+        for (auto& c : t.cuts) for (float f : {c.x, c.y, c.w, c.h}) now += "," + std::to_string(int(std::lround(f)));
+    }
+    if (now == turned_for_ || (turned_wait_ += std::min(dt, .1f)) < .3f) return false; // not while it has more urgent things to do
+    const auto kept = std::make_tuple(chips_, piece_hits_, chips_on_, unit_on_, pad_menu_on_, pad_menu_, menu_spots_, half_box_, face_rest_, face_, around_, fade_, around_fade_);
+    const float w = a_.w, h = a_.h, ww = a_.window_w, wh = a_.window_h;
+    const auto cuts = a_.cuts;
+    bool all = true;
+    for (auto& t : a_.turned) {
+        a_.w = a_.window_w = t.w; a_.h = a_.window_h = t.h; a_.cuts = t.cuts;
+        if (probe() > 0) { all = false; break; } // one at a time
+    }
+    a_.w = w; a_.h = h; a_.window_w = ww; a_.window_h = wh; a_.cuts = cuts;
+    std::tie(chips_, piece_hits_, chips_on_, unit_on_, pad_menu_on_, pad_menu_, menu_spots_, half_box_, face_rest_, face_, around_, fade_, around_fade_) = kept;
+    if (all) { turned_for_ = now; a_.mark("ready to be turned"); }
+    return true;
+}
+
 // The game is drawn in quiet colours on black, or in those of the app; menus always in those of the app
 void PlayScreen::in_game(const std::function<void()>& draw) {
     auto& g = *a_.g;
@@ -600,8 +627,9 @@ void PlayScreen::in_game(const std::function<void()>& draw) {
         }
     } else if (!error_.empty() || wait_ > kPatience) {
         if (error_.empty()) theme = keep;
-        const std::string t = g.fit(!error_.empty() ? error_ : "Loading...", 20 * a_.s, a_.w - 32 * a_.s);
-        g.text(t, (a_.w - g.text_width(t, 20 * a_.s)) / 2, a_.h / 2, 20 * a_.s, error_.empty() ? theme.soft : theme.alert);
+        const auto lines = wrapped(g, !error_.empty() ? error_ : "Loading...", 20 * a_.s, std::min(a_.w - 32 * a_.s, 560 * a_.s));
+        for (size_t i = 0; i < lines.size(); i++)
+            g.text(lines[i], (a_.w - g.text_width(lines[i], 20 * a_.s)) / 2, a_.h / 2 + (float(i) - float(lines.size() - 1) / 2) * 27 * a_.s, 20 * a_.s, error_.empty() ? theme.soft : theme.alert);
     }
     theme = keep;
 }

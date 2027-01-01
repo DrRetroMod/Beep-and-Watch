@@ -20,6 +20,7 @@ struct GameData {
     bool own_labels = false; // Judge: Japanese, as on the unit
     std::map<std::string, gw::Image> images; // for the chosen view
     std::string error, warning, rom_note; // rom_note: the game works, but a ROM is not the usual one
+    bool rom_older = false;              // but an earlier version of it
 };
 
 // `view` < 0 picks the default. `quality` is the longest image side worth keeping. still: nothing will be pressed, so without those pictures.

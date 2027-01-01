@@ -58,4 +58,6 @@ private:
     std::map<std::pair<int, int>, Texture> icons_;
 };
 
+// Words on as many lines as they need
+std::vector<std::string> wrapped(Gfx& g, const std::string& t, float size, float width, Weight w = Weight::Medium);
 } // namespace ui

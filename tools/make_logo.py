@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Draws the logo, the app icons and the sound of the start screen from one set of shapes: a button that beeps.
 Run from anywhere after changing the design: python3 tools/make_logo.py (needs Pillow; the icns needs a Mac)."""
-import math, os, struct, subprocess, tempfile
+import json, math, os, struct, subprocess, tempfile
 from PIL import Image, ImageDraw
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 A = os.path.join(ROOT, 'assets')
 RED, SHINE, INK, LCD, GHOST = '#BE2430', '#DE5C62', '#20231C', '#C4CBB8', '#B4BCA7'
 NIGHT, PALE, DIM = '#1B1E19', '#E4E9DC', '#2C3129'
+FAINT = '#414838'                                  # the arc that is not lit, on dark icons
 
 # On a field of 1024 x 1024, as in app/splash.cpp
 X, Y = 300, 724                                    # the middle of the button
@@ -15,6 +16,10 @@ ARCS = ((290, 0), (450, 1), (610, 2))              # radius; the last one is a s
 WIDTH, RING, CAP = 86, 168, 128
 MIDDLE, REACH = (500, 530), 490                    # the smallest circle around it all
 SMALL_MIDDLE, SMALL = (462, 562), 661              # without the last arc: the middle, and how large the square is
+
+# In the icons the mark is balanced by eye: the last arc is so faint that the button would pull it down to the left if it were
+# centred by its edges
+ICON_MIDDLE, ICON = (498, 526), .86                # what goes to the middle of the icon, and the size there
 
 def arc(r, a0, a1):
     """A piece of ring, as a polygon."""
@@ -46,25 +51,40 @@ def path(kind, g, k, ox, oy):
 def svg(shapes, k=1, ox=0, oy=0): return '\n  '.join(f'<path d="{path(kind, g, k, ox, oy)}" fill="{c}"/>' for kind, g, c in shapes)
 
 def vector(shapes):
-    """For Android, which cuts the picture as each device likes: only a circle of 66 of the 108 units is always there."""
-    k = 33 / REACH
+    """For Android, which shows the middle 72 of the 108 units and cuts them as each device likes."""
+    k = ICON * 72 / 1024
     out = ''
     for kind, g, c in shapes:
         alpha = ''
         if isinstance(c, tuple): c, a = c; alpha = f' android:fillAlpha="{a}"'
-        out += f'    <path android:fillColor="{c}"{alpha} android:pathData="{path(kind, g, k, 54 - MIDDLE[0] * k, 54 - MIDDLE[1] * k)}"/>\n'
+        out += f'    <path android:fillColor="{c}"{alpha} android:pathData="{path(kind, g, k, 54 - ICON_MIDDLE[0] * k, 54 - ICON_MIDDLE[1] * k)}"/>\n'
     return '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n' + out + '</vector>\n'
 
-def app_icon(n, inset, radius):
+def app_icon(n, inset, radius, dark=False):
     """The mark on a piece of LCD. `inset`: empty edge, as macOS wants; both as fractions of the size."""
     S = 4 if n < 512 else 2; N = n * S
     im = Image.new('RGBA', (N, N), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     i = inset * N; w = N - 2 * i
-    if radius: d.rounded_rectangle([i, i, N - i, N - i], radius * w, fill=LCD)
-    else: d.rectangle([0, 0, N, N], fill=LCD)
+    d.rounded_rectangle([i, i, N - i, N - i], radius * w, fill=NIGHT if dark else LCD)
     if n <= 48: k = w * .80 / SMALL; paint(im, mark(ghost=None), k, N / 2 - SMALL_MIDDLE[0] * k, N / 2 - SMALL_MIDDLE[1] * k) # the faint arc would only blur
-    else: k = w / 1024; paint(im, mark(), k, i, i)
+    else: k = ICON * w / 1024; paint(im, mark(PALE, FAINT) if dark else mark(), k, N / 2 - ICON_MIDDLE[0] * k, N / 2 - ICON_MIDDLE[1] * k)
     return im.resize((n, n), Image.LANCZOS)
+
+def ios_icon():
+    """For iPhone, iPad and Mac, in the format of Apple's Icon Composer: a colour behind, and the mark on it for light, dark and
+    for icons in one colour. As a plain picture iOS would put glass edges on the mark; here that can be turned off."""
+    k = ICON; x, y = 512 - ICON_MIDDLE[0] * k, 512 - ICON_MIDDLE[1] * k; out = 'assets/AppIcon.icon/'
+    grey = [(kind, g, {INK: '#FFFFFF', GHOST: '#707070', RED: '#686868', SHINE: '#C0C0C0'}[c]) for kind, g, c in mark()]
+    for name, shapes in (('light', mark()), ('dark', mark(PALE, FAINT)), ('tinted', grey)):
+        write(out + f'Assets/{name}.svg', f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">\n  {svg(shapes, k, x, y)}\n</svg>\n')
+    colour = lambda h: {'solid': 'srgb:' + ','.join('%.5f' % (int(h[i:i + 2], 16) / 255) for i in (1, 3, 5)) + ',1.00000'}
+    layer = {'glass': False, 'name': 'mark', 'image-name-specializations': [{'value': 'light.svg'}] + [{'appearance': n, 'value': n + '.svg'} for n in ('dark', 'tinted')]}
+    write(out + 'icon.json', json.dumps({
+        'fill-specializations': [{'value': colour(LCD)}, {'appearance': 'dark', 'value': colour(NIGHT)}],
+        'groups': [{'layers': [layer], 'shadow': {'kind': 'none', 'opacity': 0}, 'specular': False, 'translucency': {'enabled': False, 'value': 0}}],
+        'supported-platforms': {'squares': ['iOS', 'macOS']}}, indent=2) + '\n')
+    im = Image.new('RGB', (2048, 2048), LCD); paint(im, mark(), 2 * k, 2 * x, 2 * y)
+    im.resize((512, 512), Image.LANCZOS).save(os.path.join(ROOT, 'altstore', 'icon.png'), optimize=True)
 
 def write(path_, text):
     path_ = os.path.join(ROOT, path_); os.makedirs(os.path.dirname(path_), exist_ok=True)
@@ -125,7 +145,7 @@ def logo(dark):
         if a != ' ': text += f.outline(f.glyph(a), k, x, base)
         x += (f.advance(f.glyph(a)) - (30 if a + b == 'Wa' else 0)) * k
     if dark: m = .0977; case = svg(mark(PALE, DIM), m, 50 - MIDDLE[0] * m - 2, 50 - MIDDLE[1] * m)
-    else: case = f'<rect width="100" height="100" rx="22" fill="{LCD}"/>\n  ' + svg(mark(), 100 / 1024)
+    else: case = f'<rect width="100" height="100" rx="22" fill="{LCD}"/>\n  ' + svg(mark(), ICON * 100 / 1024, 50 - ICON_MIDDLE[0] * ICON * 100 / 1024, 50 - ICON_MIDDLE[1] * ICON * 100 / 1024)
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {x + 2:.0f} 100" width="{(x + 2) * 3:.0f}" height="300" role="img" aria-label="Beep &amp; Watch">\n  {case}\n  <path d="{text}" fill="{PALE if dark else INK}"/>\n</svg>\n'
 
 if __name__ == '__main__':
@@ -136,18 +156,19 @@ if __name__ == '__main__':
         try: subprocess.check_call(['iconutil', '-c', 'icns', s, '-o', os.path.join(A, 'icon.icns')])
         except FileNotFoundError: print('no iconutil here: icon.icns left as it was')
     app_icon(512, .02, .22).save(os.path.join(A, 'icon.png'), optimize=True)
+    app_icon(512, .02, .22, True).save(os.path.join(A, 'icon-dark.png'), optimize=True)
     sizes = [16, 24, 32, 48, 64, 128, 256]
     ims = [app_icon(n, .02, .2) for n in sizes]
     ims[-1].save(os.path.join(A, 'icon.ico'), sizes=[(n, n) for n in sizes], append_images=ims[:-1])
-    for name, n in (('60x60@2x', 120), ('60x60@3x', 180), ('76x76@2x', 152), ('83.5x83.5@2x', 167)): # iOS rounds the corners itself, and wants no transparency
-        app_icon(n, 0, 0).convert('RGB').save(os.path.join(A, 'ios', f'AppIcon{name}.png'), optimize=True)
-    write('assets/icon.svg', f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">\n  <rect width="1024" height="1024" rx="230" fill="{LCD}"/>\n  {svg(mark())}\n</svg>\n')
+    ios_icon()
+    write('assets/icon.svg', f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">\n  <rect width="1024" height="1024" rx="230" fill="{LCD}"/>\n  {svg(mark(), ICON, 512 - ICON_MIDDLE[0] * ICON, 512 - ICON_MIDDLE[1] * ICON)}\n</svg>\n')
     write('assets/logo.svg', logo(False)); write('assets/logo-dark.svg', logo(True))
     res = 'android/app/src/main/res/'
     write(res + 'drawable/icon_front.xml', vector(mark()))
+    write(res + 'drawable-night/icon_front.xml', vector(mark(PALE, FAINT))) # with icon_back in values-night
     # One colour, for icons in the colours of the user's theme
     plain = [(k, g, '#FFFFFF') for k, g, _ in arcs((0, 1))] + [(k, g, ('#FFFFFF', .35)) for k, g, _ in arcs((2,))] + [('circle', (X, Y, CAP - 8), '#FFFFFF')]
-    ring = path('circle', (X, Y, RING), 33 / REACH, 54 - MIDDLE[0] * 33 / REACH, 54 - MIDDLE[1] * 33 / REACH) + path('circle', (X, Y, CAP + 14), 33 / REACH, 54 - MIDDLE[0] * 33 / REACH, 54 - MIDDLE[1] * 33 / REACH)
+    k = ICON * 72 / 1024; ring = ''.join(path('circle', (X, Y, r), k, 54 - ICON_MIDDLE[0] * k, 54 - ICON_MIDDLE[1] * k) for r in (RING, CAP + 14))
     write(res + 'drawable/icon_plain.xml', vector(plain).replace('</vector>', f'    <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="{ring}"/>\n</vector>'))
     write(res + 'mipmap-anydpi-v26/icon.xml', '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/icon_back"/>\n    <foreground android:drawable="@drawable/icon_front"/>\n    <monochrome android:drawable="@drawable/icon_plain"/>\n</adaptive-icon>\n')
     # In the app: the arcs in white, to be coloured. All of them, one by one, and for small sizes the two that are lit

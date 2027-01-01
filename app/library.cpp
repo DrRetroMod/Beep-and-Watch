@@ -177,7 +177,20 @@ void LibraryScreen::library_frame(float dt) {
         scroll_.show(top + ch + gap - view_h, top);
         reveal_ = false;
     }
+    const float row = ch + gap;
+    if (place_.w > 0 && (place_.w != a_.w || place_.h != a_.h)) { // turned: the same games stay in view
+        if (scroll_.at != place_.at) { // moved since the last turn
+            const float top = (sel_ / place_.cols) * place_.row - scroll_.at;
+            const bool seen = top + place_.row > 0 && top < place_.view;
+            const int first = int(std::ceil(std::max(0.f, scroll_.at) / place_.row - .5f)) * place_.cols;
+            place_.game = seen ? sel_ : first;
+            place_.rel = seen ? std::clamp(top / std::max(1.f, place_.view - place_.row), 0.f, 1.f) : 0;
+        }
+        scroll_.to(std::clamp((place_.game / cols_) * row - place_.rel * std::max(0.f, view_h - row), 0.f, limit));
+        place_.at = scroll_.at;
+    }
     if (!settings_open()) scroll_.step(a_, head, view_h, limit, false);
+    place_.w = a_.w; place_.h = a_.h; place_.row = row; place_.view = view_h; place_.cols = cols_;
 
     bool all = true;
     near_.clear();

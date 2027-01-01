@@ -999,11 +999,18 @@ void PlayScreen::note_box() {
     if (note_time_ <= 0 || note_.empty() || paused()) return;
     auto& g = *a_.g;
     const float s = a_.s, size = 16 * s, pad = 16 * s;
-    const std::string t = g.fit(note_, size, a_.w - 2 * pad - (a_.handheld() ? 2 * (menu_box().x + menu_box().w + 4 * s) : 24 * s), Weight::SemiBold);
-    const float w = g.text_width(t, size, Weight::SemiBold) + 2 * pad;
-    const SDL_FRect b{std::round((a_.w - w) / 2), 14 * s, w, 36 * s};
+    const float room = a_.w - 2 * pad - (a_.handheld() ? 2 * (menu_box().x + menu_box().w + 4 * s) : 24 * s), step = 21 * s;
+    std::vector<std::string> lines{note_};
+    float w = g.text_width(note_, size, Weight::SemiBold);
+    if (w > room) { // long ones on several lines
+        lines = wrapped(g, note_, size, std::min(room, 460 * s), Weight::SemiBold);
+        w = 0;
+        for (auto& t : lines) { t = g.fit(t, size, room, Weight::SemiBold); w = std::max(w, g.text_width(t, size, Weight::SemiBold)); }
+    }
+    w += 2 * pad;
+    const SDL_FRect b{std::round((a_.w - w) / 2), 14 * s, w, 36 * s + step * float(lines.size() - 1)};
     g.round(b, 18 * s, {theme.back.r, theme.back.g, theme.back.b, 225});
-    g.text(t, b.x + pad, b.y + (b.h - size) / 2, size, theme.ink, Weight::SemiBold);
+    for (size_t i = 0; i < lines.size(); i++) g.text(lines[i], (a_.w - g.text_width(lines[i], size, Weight::SemiBold)) / 2, b.y + (36 * s - size) / 2 + step * float(i), size, theme.ink, Weight::SemiBold);
 }
 
 std::string PlayScreen::menu_where() const {
@@ -1101,6 +1108,7 @@ bool PlayScreen::tick(float dt) {
         news = a_.second_dirty = true;
     }
     news |= sign_tick(std::min(dt, .05f));
+    news |= get_turned(dt);
     return news || (a_.dual() && a_.second_dirty);
 }
 

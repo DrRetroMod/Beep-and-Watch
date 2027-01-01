@@ -17,7 +17,8 @@ static SDL_Surface* decode(const unsigned char* png, size_t size) {
 
 void set_window_icon([[maybe_unused]] SDL_Window* w) {
 #if !defined(__APPLE__) && !defined(__ANDROID__)
-    if (SDL_Surface* s = decode(kIcon, sizeof kIcon)) { SDL_SetWindowIcon(w, s); SDL_DestroySurface(s); }
+    const bool dark = SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK; // the taskbar's colours, whatever was chosen for the app
+    if (SDL_Surface* s = dark ? decode(kIconDark, sizeof kIconDark) : decode(kIcon, sizeof kIcon)) { SDL_SetWindowIcon(w, s); SDL_DestroySurface(s); }
 #endif
 }
 

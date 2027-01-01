@@ -251,7 +251,7 @@ void App::rescan_later(size_t before, bool announce) {
             for (auto& e : games) art += !e.art.empty();
             const size_t more = games.size() - std::min(before, games.size()), more_art = art - std::min(with_art, art);
             const auto count = [](size_t n) { return std::to_string(n) + (n == 1 ? " game" : " games"); };
-            if (games.empty()) say("No supported games found in that folder. It needs MAME zips such as gnw_ball.zip.");
+            if (games.empty()) say("No games found in that folder. It needs zips such as gnw_ball.zip.");
             else if (more) say("Added " + count(more) + ".");
             else if (more_art) say("Added artwork for " + count(more_art) + ".");
             else say("No new games or artwork found in that folder.");
@@ -475,7 +475,7 @@ void App::dropped(const std::vector<std::string>& paths) {
 void App::art_panel(const Entry* playing) {
     Panel p;
     p.title = "Import artwork";
-    p.lines = {"Choose MAME artwork packs: .zip files, or a folder of packs. They replace the artwork in use now."};
+    p.lines = {"Choose artwork packs: .zip files, or a folder of packs. They replace the artwork in use now."};
     p.choices.push_back({"Choose files", [this] { open_art_dialog(*this); }});
     p.choices.push_back({"Choose a folder", [this] { open_folder_dialog(*this, true); }});
     if (playing) if (const auto it = packs.find(playing->info->id); it != packs.end())
@@ -1068,6 +1068,24 @@ bool App::fingers() const {
 #else
     return handheld() && !has_pad();
 #endif
+}
+
+std::vector<App::Turned> App::turns(float whole_w, float whole_h, SDL_FRect safe, const std::vector<SDL_FRect>& cuts, float point) {
+    std::vector<Turned> r;
+    const bool upright = whole_h > whole_w;
+    const auto turn = [&](const auto& to) { std::vector<SDL_FRect> v; for (auto& b : cuts) v.push_back(to(b)); return v; };
+    const auto left = [&](const SDL_FRect& b) { return SDL_FRect{b.y, whole_w - b.x - b.w, b.h, b.w}; };
+    const auto right = [&](const SDL_FRect& b) { return SDL_FRect{whole_h - b.y - b.h, b.x, b.h, b.w}; };
+    const auto round = [&](const SDL_FRect& b) { return SDL_FRect{whole_w - b.x - b.w, whole_h - b.y - b.h, b.w, b.h}; };
+    if (safe.w >= whole_w && safe.h >= whole_h) {
+        r.push_back({whole_h, whole_w, turn(left)});
+        if (!cuts.empty()) r.push_back(upright ? Turned{whole_h, whole_w, turn(right)} : Turned{whole_w, whole_h, turn(round)}); // the camera is on either side then
+        return r;
+    }
+    // iPhone: as much as the camera takes at the top is free on both sides when it is held sideways, and the game then goes down to the edge.
+    if (upright) { const float side = safe.y > 24 * point ? safe.y : 0; r.push_back({whole_h - 2 * side, whole_w, {}}); }
+    else { const float low = safe.x > 24 * point ? 34 * point : whole_h - safe.y - safe.h; r.push_back({whole_h, whole_w - safe.x - low, {}}); }
+    return r;
 }
 
 bool App::has_pad() const {

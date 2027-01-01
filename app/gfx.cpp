@@ -233,4 +233,15 @@ std::string Gfx::fit(const std::string& s, float size, float max_width, Weight w
     return t + "...";
 }
 
+std::vector<std::string> wrapped(Gfx& g, const std::string& t, float size, float width, Weight w) {
+    std::vector<std::string> r{""};
+    for (size_t at = 0; at < t.size();) {
+        const size_t end = std::min(t.find(' ', at), t.size());
+        const std::string word = t.substr(at, end - at), with = r.back().empty() ? word : r.back() + " " + word;
+        if (!r.back().empty() && g.text_width(with, size, w) > width) r.push_back(word); else r.back() = with;
+        at = end + 1;
+    }
+    return r;
+}
+
 } // namespace ui

@@ -214,7 +214,7 @@ std::vector<Row> PlayScreen::menu_rows() {
     case Page::Settings: {
         const std::string own = "This game";
         r.push_back({Icon::Import, "Import artwork", "", [this](int) { a_.art_panel(a_.entry(game_.info->id)); changed(); }, Row::Open, own, {}});
-        if (!rom_note_.empty()) r.push_back({Icon::File, "Game file warning", "Different version", [this](int) { a_.open_panel({"About this game's files", {rom_note_ + "."}, {{"Close", [] {}}}, 0}); changed(); }, Row::Open, own, {}});
+        if (!rom_note_.empty()) r.push_back({Icon::File, "Music file", rom_older_ ? "Older version" : "Different version", [this](int) { a_.open_panel({"About this game's music", {rom_note_ + "."}, {{"Close", [] {}}}, 0}); changed(); }, Row::Open, own, {}});
         r.push_back(theme_row(a_));
         r.push_back(volume_row(a_));
         if (a_.guide_there()) { r.push_back(helper_row(a_)); if (a_.at_start != App::AtStart::Never) r.push_back(helper_shuts_row(a_)); }

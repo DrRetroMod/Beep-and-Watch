@@ -651,7 +651,7 @@ int main(int argc, char** argv) {
             }
             switch (e.type) {
             case SDL_EVENT_QUIT: run = false; return;
-            case SDL_EVENT_SYSTEM_THEME_CHANGED: a.apply_mode(); return;
+            case SDL_EVENT_SYSTEM_THEME_CHANGED: a.apply_mode(); set_window_icon(a.window); return;
             case SDL_EVENT_JOYSTICK_ADDED: map_unknown(e.jdevice.which); return;
             case SDL_EVENT_GAMEPAD_ADDED: if (!SDL_GetGamepadFromID(e.gdevice.which)) if (auto* pad = SDL_OpenGamepad(e.gdevice.which)) {
                 pads.push_back(pad);
@@ -904,12 +904,21 @@ int main(int argc, char** argv) {
 #ifdef GW_IOS
             if (away) { SDL_Delay(16); continue; }
             SDL_SetRenderViewport(a.r, nullptr);
+            SDL_FRect safe_part{0, 0, float(iw), float(ih)};
             if (SDL_Rect safe; SDL_GetRenderSafeArea(a.r, &safe) && safe.w > 0 && safe.h > 0) {
                 now_room = safe;
+                SDL_RectToFRect(&safe, &safe_part);
                 if (play && play->full_height()) now_room.y = 0, now_room.h = ih;
             }
             SDL_SetRenderViewport(a.r, &now_room);
 #endif
+            if (a.handheld()) {
+#ifdef GW_IOS
+                a.turned = App::turns(float(iw), float(ih), safe_part, {}, scale);
+#else
+                a.turned = App::turns(float(iw), float(ih), {0, 0, float(iw), float(ih)}, a.cuts, scale);
+#endif
+            }
             if (std::memcmp(&room, &now_room, sizeof room) || a.w != float(room.w) || a.h != float(room.h) || a.s != scale) a.redraw();
             room = now_room;
             a.w = float(room.w); a.h = float(room.h);

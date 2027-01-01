@@ -8,17 +8,6 @@ namespace ui {
 namespace {
 using B = App::Below;
 
-std::vector<std::string> wrapped(Gfx& g, const std::string& t, float size, float width) {
-    std::vector<std::string> r{""};
-    for (size_t at = 0; at < t.size();) {
-        const size_t end = std::min(t.find(' ', at), t.size());
-        const std::string word = t.substr(at, end - at), with = r.back().empty() ? word : r.back() + " " + word;
-        if (!r.back().empty() && g.text_width(with, size) > width) r.push_back(word); else r.back() = with;
-        at = end + 1;
-    }
-    return r;
-}
-
 // Someone throws a ball, on an empty screen and in front of a house: no game and no artwork that exists
 void drawing(Gfx& g, SDL_FRect b, bool art) {
     const float k = b.h / 100;
@@ -301,7 +290,7 @@ void LibraryScreen::shot(int i, SDL_FRect b) {
 void LibraryScreen::welcome() {
     Text p;
     p.title = "Add your games";
-    p.above = {"Choose the folder with your MAME game files. They have names like gnw_ball.zip."};
+    p.above = {"Choose the folder with your game zips, such as gnw_ball.zip."};
     p.main = "Choose folder";
     if (!a_.folders.empty()) p.above.insert(p.above.begin(), a_.scanning ? "Looking for games..." : "No games were found in the folder you chose. Please choose another one.");
     if (!a_.message.empty()) p.below = {a_.message};
