@@ -90,7 +90,9 @@ Copy both files from [es-de/android](es-de/android) into `ES-DE/custom_systems`,
 
 ### Daijishō
 
-In the platform for Game & Watch, add a player with these arguments. As a file: [daijisho/player.json](daijisho/player.json).
+Beep & Watch is in [Daijishō's own list](https://github.com/TapiocaFox/Daijishou/tree/main/platforms). Download the **Nintendo - Game & Watch** platform again and choose **Beep & Watch** as the player.
+
+To add it by hand instead, add a player with these arguments to your Game & Watch platform. As a file: [daijisho/player.json](daijisho/player.json).
 
 ```
 -n app.beepwatch/.GwActivity
